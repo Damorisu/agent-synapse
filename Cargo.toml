@@ -1,0 +1,18 @@
+[package]
+name = "agent-synapse"
+version = "0.0.1"
+edition = "2024"
+description = "Terminal view of how coding agents hand work to each other"
+
+[[bin]]
+name = "synapse"
+path = "src/main.rs"
+
+[dependencies]
+chrono = "0.4.45"
+ratatui = "0.30.2"
+unicode-width = "0.2.3"
+
+[profile.release]
+lto = "thin"
+strip = true
