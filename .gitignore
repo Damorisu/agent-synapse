@@ -1,0 +1,6 @@
+/target
+.DS_Store
+.runs/
+.claude/settings.local.json
+
+.shots/
