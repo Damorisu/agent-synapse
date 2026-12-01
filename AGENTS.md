@@ -44,6 +44,11 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-01 CI 첫 실패 수정
+- 첫 push의 CI가 `src/tui/mod.rs`의 `unreachable call` 오류로 실패했다. CI의 최신 stable rustc가 `TestBackend`(오류 타입 `Infallible`)의 결과에 붙은 `map_err` 클로저를 도달 불가로 판정했다. 로컬 rustc 1.97.1에는 이 검사가 없어 통과했다.
+- 수정: `let Ok(..) = ..`로 바로 꺼낸다. 로컬 `RUSTFLAGS="-D warnings" cargo test --release` 19개 통과, clippy 경고 0.
+- 남은 문제: 로컬 rustc가 CI보다 낮으면 같은 일이 생긴다. push 뒤 CI 결과를 꼭 확인한다.
+
 ### 2026-12-01 원격 시작 이력 통합 및 push 준비
 - origin/main의 ef52e0e는 사용자 본인이 작성한 README 제목 한 줄이며 커미터는 GitHub(web-flow)임을 확인했다. 로컬 main을 그 위로 rebase했다.
 - README add/add 충돌은 로컬 내용으로 해결했다. 원격 전용 추가 줄은 없었고 LICENSE 변경도 없다. `.*.swp`를 별도 chore 커밋에 넣었으며 `docs/.SPEC.md.swp`는 추적하지 않는다.
