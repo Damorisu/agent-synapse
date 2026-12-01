@@ -450,9 +450,8 @@ pub fn frame(
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     let mut app = initial_app(opts, now, width, height)?;
-    let mut term = Terminal::new(TestBackend::new(width, height)).map_err(|e| e.to_string())?;
-    term.draw(|f| draw::draw(f, &mut app))
-        .map_err(|e| e.to_string())?;
+    let Ok(mut term) = Terminal::new(TestBackend::new(width, height));
+    let Ok(_) = term.draw(|f| draw::draw(f, &mut app));
     Ok(term.backend().buffer().clone())
 }
 
