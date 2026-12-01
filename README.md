@@ -1,1 +1,74 @@
 # agent-synapse
+
+A terminal view of how coding agents hand work to each other: what Claude Code asked a Codex or Antigravity (`agy`) worker to do, what the worker ran, what came back, what it committed, and whether Claude checked the result.
+
+It is built to sit in a split pane under [tokendex](https://github.com/Damorisu/tokendex) (93 × 37 cells, light theme) and to stay readable while a long instruction or log scrolls past.
+
+![Jobs view](docs/images/jobs-93x37.png)
+
+## Status
+
+The screens, scrolling and themes work on synthetic data (`--demo`). Recording real hand-offs through the `orch` hook is the next stage; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
+
+## Features
+
+- **Jobs**: one line per job (state, start, project › job, workers, duration, tokens). Running jobs stay on top with each worker's latest command, updated live.
+- **Flow summary**: for the selected job, five lines show the request, the instruction, the result, the evidence (commits, commands and failures, screenshots) and whether Claude checked it. Missing records are written out, never left blank.
+- **Thread**: the whole hand-off as a conversation: user request → Claude's decision (with the quota stage) → instruction → worker commands → result with evidence → screenshot → Claude's check → report.
+- **Commits**: each commit labelled with the job and worker that made it; commits made outside any job are marked.
+- **Scrolling**: three lines of context around the selection, line-by-line movement inside long items, expand/collapse without the view jumping, a `↓ new` badge instead of yanking you to the bottom, jumps between key items (`n`/`N`), and a scrollbar on the panel border.
+
+## Install
+
+Requires Rust 1.88+.
+
+```bash
+cargo install --git https://github.com/Damorisu/agent-synapse
+```
+
+## Usage
+
+Run `synapse --demo` to try it with synthetic data.
+
+| Option | Description |
+| --- | --- |
+| `--demo` | Use synthetic data only |
+| `--here` | Only the project in the current folder |
+| `--follow` | Open the thread of every new job as it starts |
+| `--no-mouse` | Keep the terminal's own mouse selection (no wheel scrolling) |
+| `--once` | Print one frame as plain text and exit |
+| `--screenshot <FILE.svg>` | Save one frame as SVG and exit |
+| `--size <WxH>` | Frame size for `--once` / `--screenshot` (default `COLUMNS`/`LINES` or `93x37`) |
+| `--view <jobs\|thread\|commits>` | Initial view |
+| `--job <ID\|NAME>` | Job to select or open |
+| `--theme <light\|dark>` | SVG colours for `--screenshot` (default `light`) |
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, `↓` / `↑` | Next / previous item (line by line inside long items) |
+| `Space` / `b`, `Ctrl-d` / `Ctrl-u` | Page / half page |
+| `g` / `G` | First / last (last follows new items) |
+| `Enter` | Open a job's thread, expand or collapse an item |
+| `n` / `N`, `{` / `}` | Next / previous key item, instruction |
+| `v` | Show the raw text of instructions and results |
+| `Tab` | Jobs ↔ commits |
+| `p` / `a` / `s` | Project / agent / state filter |
+| `F` | Follow new jobs |
+| `Esc` | Back |
+| `?` / `q` | Help / quit |
+
+## Screenshots
+
+All screenshots use synthetic `--demo` data.
+
+### Thread
+
+![Thread view](docs/images/thread-93x37.png)
+
+### Commits
+
+![Commits view](docs/images/commits-93x37.png)
+
+### Dark theme
+
+![Jobs view, dark theme](docs/images/jobs-93x37-dark.png)
