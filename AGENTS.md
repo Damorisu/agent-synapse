@@ -44,6 +44,13 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-01 원격 시작 이력 통합 및 push 준비
+- origin/main의 ef52e0e는 사용자 본인이 작성한 README 제목 한 줄이며 커미터는 GitHub(web-flow)임을 확인했다. 로컬 main을 그 위로 rebase했다.
+- README add/add 충돌은 로컬 내용으로 해결했다. 원격 전용 추가 줄은 없었고 LICENSE 변경도 없다. `.*.swp`를 별도 chore 커밋에 넣었으며 `docs/.SPEC.md.swp`는 추적하지 않는다.
+- 검증: 전체 이력의 작성자가 사용자 본인이고 트레일러가 없음을 확인했다. 원격 시작 커밋 외 커미터도 사용자 본인이다. `RUSTFLAGS="-D warnings" cargo test --release` 19개와 `git diff --check`가 통과했다.
+- 결정: 사용자 지시에 따라 강제 push 없이 main을 push하고 CI 완료를 확인한다. 화면 변경이 없어 스크린샷은 해당 없음.
+- 남은 문제: push 및 CI 결과는 실행 후 최종 보고에 남긴다.
+
 ### 2026-12-01 단계 0 검토 및 로컬 커밋
 - d3c52d8 이후 문서·코드·스크립트·CI·README를 검토했다. 실시간 실행이 `--view`·`--job`을 무시하던 오류를 고쳐 한 화면 출력과 같은 초기화 경로를 쓰게 했다.
 - 검증: `RUSTFLAGS="-D warnings" cargo test --release` 19개 통과, `bash -n scripts/shot.sh`, `git diff --check` 통과. README 데모 이미지의 밝은 화면을 확인했다.
