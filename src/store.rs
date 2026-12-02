@@ -1,4 +1,6 @@
+use crate::fmt;
 use crate::journal::Journal;
+use crate::link::codex::{Codex, Session};
 use crate::model::{Actor, Data, Flow, Item, ItemKind, Job, Run, RunState};
 use crate::text;
 use serde_json::Value;
@@ -140,6 +142,26 @@ pub struct Store {
     files: Files,
     git: Git,
     pids: Pids,
+    codex: Codex,
+}
+
+fn log_session(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(16 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    session_id(&String::from_utf8_lossy(&bytes))
+}
+
+fn session_id(log: &str) -> Option<String> {
+    log.lines()
+        .take(40)
+        .find_map(|l| l.strip_prefix("session id: "))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -369,11 +391,16 @@ fn stage_of(text: &str) -> Option<u8> {
 
 impl Store {
     pub fn open(home: &Path) -> Self {
+        Store::with(home, Codex::new())
+    }
+
+    pub fn with(home: &Path, codex: Codex) -> Self {
         Store {
             journal: Journal::new(&home.join("journal")),
             files: Files::default(),
             git: Git::default(),
             pids: Pids::default(),
+            codex,
         }
     }
 
@@ -381,7 +408,15 @@ impl Store {
         self.journal.poll();
         let events = self.journal.events();
         let (jobs, quotas) = build(&events);
-        let mut out: Vec<Job> = jobs.iter().map(|j| self.job(j, &quotas, now)).collect();
+        let mut out = Vec::with_capacity(jobs.len());
+        for j in &jobs {
+            let since = jobs
+                .iter()
+                .filter(|o| o.project == j.project && o.started < j.started)
+                .map(|o| o.started)
+                .fold(f64::MIN, f64::max);
+            out.push(self.job(j, &quotas, since, now));
+        }
         out.sort_by_key(|j| std::cmp::Reverse(j.started));
         Data {
             jobs: out,
@@ -433,12 +468,13 @@ impl Store {
             .read(&Path::new(dir).join(format!("{}.{suffix}", r.key())))
     }
 
-    fn job(&mut self, j: &JobB, quotas: &[Quota], now: i64) -> Job {
+    fn job(&mut self, j: &JobB, quotas: &[Quota], since: f64, now: i64) -> Job {
         let mut runs = Vec::new();
         let mut thread = Vec::new();
         let mut commits = Vec::new();
         let quota = quotas.iter().rfind(|q| {
             q.project == j.project
+                && q.ts > since
                 && q.ts <= j.started
                 && j.started - q.ts < QUOTA_WINDOW
                 && (q.session.is_none() || q.session == j.claude_session)
@@ -460,6 +496,8 @@ impl Store {
             });
         }
         let mut last_result = None;
+        let mut commands: Option<usize> = None;
+        let mut failed_commands = 0;
         let mut first_instruction = None;
         for r in &j.runs {
             let state = self.state(j, r, now);
@@ -489,23 +527,69 @@ impl Store {
             } else {
                 self.archived(r, "log")
             };
-            let mut meta = vec![agent.name().to_string()];
+            let sid = r
+                .codex_session
+                .clone()
+                .or_else(|| log.as_deref().and_then(session_id))
+                .or_else(|| {
+                    if state.active() {
+                        log_session(
+                            &Path::new(&j.project)
+                                .join(".runs")
+                                .join(format!("{}.log", r.role)),
+                        )
+                    } else {
+                        r.archive.as_ref().and_then(|dir| {
+                            log_session(&Path::new(dir).join(format!("{}.log", r.key())))
+                        })
+                    }
+                });
+            let session: Option<Session> = sid
+                .as_deref()
+                .filter(|_| agent == Actor::Codex)
+                .and_then(|id| self.codex.session(id, r.started as i64));
+            let mut meta = Vec::new();
+            match &session {
+                Some(se) => {
+                    meta.push(se.model.clone().unwrap_or_else(|| agent.name().to_string()));
+                    meta.extend(se.effort.clone());
+                }
+                None => meta.push(agent.name().to_string()),
+            }
             if let Some(pid) = r.pid {
                 meta.push(format!("pid {pid}"));
             }
-            if let Some(sid) = &r.codex_session {
+            if let Some(sid) = &sid {
                 meta.push(format!("세션 {}", sid.chars().take(8).collect::<String>()));
+                if session.is_none() && agent == Actor::Codex {
+                    meta.push("codex 세션 파일 없음".into());
+                }
+            }
+            if let Some(se) = &session {
+                commands = Some(commands.unwrap_or(0) + se.commands());
+                failed_commands += se.failed();
             }
             if r.overlap {
                 meta.push("겹침 · 같은 역할이 동시에 실행됨 · 결과·로그가 섞였을 수 있음".into());
             }
-            let body = match (&log, state) {
-                (Some(l), s) if s.active() || s.failed() => code_block(l, LOG_TAIL),
+            let body = match (&log, &session) {
+                (Some(l), None) if state.active() || state.failed() => code_block(l, LOG_TAIL),
+                (Some(l), Some(se)) if state.failed() && se.failed() == 0 => {
+                    code_block(l, LOG_TAIL)
+                }
                 _ => String::new(),
             };
-            let last_step = log
-                .as_deref()
-                .and_then(|l| l.lines().rev().find(|x| !x.trim().is_empty()))
+            let last_step = session
+                .as_ref()
+                .and_then(Session::last)
+                .or_else(|| {
+                    log.as_deref().and_then(|l| {
+                        l.lines()
+                            .rev()
+                            .find(|x| !x.trim().is_empty())
+                            .map(str::to_string)
+                    })
+                })
                 .map(|x| text::truncate(x.trim(), 120));
             thread.push(Item {
                 kind: ItemKind::Work,
@@ -521,7 +605,10 @@ impl Store {
                 tag: "작업".into(),
                 meta: Some(meta.join(" · ")),
                 body,
-                steps: Vec::new(),
+                steps: session
+                    .as_ref()
+                    .map(|s| s.steps.clone())
+                    .unwrap_or_default(),
                 evidence: None,
                 failed: state.failed(),
             });
@@ -548,7 +635,14 @@ impl Store {
                     Some(c) => format!("커밋 {} ({})", c.len(), c.join(" ")),
                     None => "커밋 정보 없음 (git 저장소 아님)".to_string(),
                 };
-                let evidence = format!("{commit_text} · 사진 {shots}");
+                let mut evidence = commit_text;
+                if let Some(se) = &session {
+                    evidence.push_str(&format!(" · 명령 {} (실패 {})", se.commands(), se.failed()));
+                }
+                evidence.push_str(&format!(" · 사진 {shots}"));
+                if let Some(t) = session.as_ref().and_then(|s| s.tokens) {
+                    evidence.push_str(&format!(" · 토큰 {}", fmt::tokens(t)));
+                }
                 let body = out.clone().unwrap_or_else(|| match state {
                     RunState::Empty => "결과 파일이 비어 있다.".into(),
                     _ => "결과 파일이 없다.".into(),
@@ -581,7 +675,7 @@ impl Store {
                 state,
                 started: r.started as i64,
                 ended: r.ended.map(|e| e as i64),
-                tokens: None,
+                tokens: session.as_ref().and_then(|s| s.tokens),
                 last_step: if state.active() {
                     Some(last_step.unwrap_or_else(|| {
                         if agent == Actor::Agy {
@@ -596,7 +690,7 @@ impl Store {
                 overlap: r.overlap,
                 rc: r.rc,
                 archive: r.archive.clone(),
-                codex_session: r.codex_session.clone(),
+                codex_session: sid,
             });
         }
         for (t, name, path) in &j.shots {
@@ -665,8 +759,8 @@ impl Store {
             runs,
             commits,
             shots,
-            commands: None,
-            failed_commands: 0,
+            commands,
+            failed_commands,
             closed: j.closed.map(|c| c.0 as i64),
             claude_session: j.claude_session.clone(),
             flow: Flow {
@@ -747,7 +841,7 @@ mod tests {
             ev(160.0, "wait_done", ",\"rc\":0"),
             ev(170.0, "job_close", ",\"kept\":false"),
         ]);
-        let mut store = Store::open(&h);
+        let mut store = Store::with(&h, Codex::at(h.join("codex")));
         let data = store.refresh(200);
         let job = &data.jobs[0];
         assert_eq!(job.name, "시험");
@@ -814,7 +908,10 @@ mod tests {
                 ),
             ],
         );
-        let job = Store::open(&h).refresh(130).jobs.remove(0);
+        let job = Store::with(&h, Codex::at(h.join("codex")))
+            .refresh(130)
+            .jobs
+            .remove(0);
         let result = job
             .thread
             .iter()
@@ -879,7 +976,7 @@ mod tests {
                 ev(111.0, "run_fail", ",\"run\":\"J1.c.1\",\"role\":\"c\""),
             ],
         );
-        let mut store = Store::open(&h);
+        let mut store = Store::with(&h, Codex::at(h.join("codex")));
         store.pids.seen.insert(999999999, (Instant::now(), false));
         let job = store.refresh(200).jobs.remove(0);
         let states: Vec<RunState> = job.runs.iter().map(|r| r.state).collect();
@@ -920,11 +1017,122 @@ mod tests {
                 ev(111.0, "job_close", ",\"kept\":false"),
             ],
         );
-        let mut store = Store::open(&h);
+        let mut store = Store::with(&h, Codex::at(h.join("codex")));
         let job = store.refresh(200).jobs.remove(0);
         assert!(job.partial);
         assert_eq!(job.name, "번역");
         assert!(job.runs.iter().all(|r| r.overlap));
         assert_eq!(job.runs[1].state, RunState::Stopped);
+    }
+
+    #[test]
+    fn session_lookup_reads_the_head_of_large_logs() {
+        let h = home("log-head");
+        std::fs::create_dir_all(&h).unwrap();
+        let path = h.join("worker.log");
+        std::fs::write(
+            &path,
+            format!(
+                "session id: synthetic-session\n{}",
+                "x".repeat(FILE_CAP as usize + 1)
+            ),
+        )
+        .unwrap();
+        assert_eq!(log_session(&path).as_deref(), Some("synthetic-session"));
+        assert!(
+            session_id(
+                &String::from_utf8(
+                    read_tail(&path, std::fs::metadata(&path).unwrap().len()).unwrap()
+                )
+                .unwrap()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn codex_sessions_add_steps_tokens_and_command_counts() {
+        let h = home("codex");
+        let sid = "01a23645-f323-7ab3-970f-a8f09949883e";
+        let dir = h.join("codex/sessions/2026/11/30");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("rollout-2026-11-30T10-00-00-{sid}.jsonl")),
+            concat!(
+                "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-test\",\"effort\":\"low\"}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"CommandExecution\",\"command\":[\"/bin/zsh\",\"-lc\",\"cargo test\"],\"exit_code\":1,\"duration\":{\"secs\":2,\"nanos\":0}}}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"CommandExecution\",\"command\":[\"/bin/zsh\",\"-lc\",\"git commit -m x\"],\"exit_code\":0,\"duration\":{\"secs\":0,\"nanos\":1}}}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":12345}}}}\n",
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n"
+            ),
+        )
+        .unwrap();
+        write(
+            &h,
+            &[
+                ev(100.0, "job_open", ",\"job_name\":\"연결\""),
+                ev(
+                    101.0,
+                    "run_start",
+                    ",\"run\":\"J1.git.1\",\"role\":\"git\",\"agent\":\"codex\"",
+                ),
+                ev(
+                    102.0,
+                    "exec_begin",
+                    ",\"run\":\"J1.git.1\",\"role\":\"git\",\"pid\":1",
+                ),
+                ev(
+                    150.0,
+                    "exec_end",
+                    &format!(
+                        ",\"run\":\"J1.git.1\",\"role\":\"git\",\"rc\":0,\"out_bytes\":3,\"codex_session\":\"{sid}\""
+                    ),
+                ),
+            ],
+        );
+        let job = Store::with(&h, Codex::at(h.join("codex")))
+            .refresh(200)
+            .jobs
+            .remove(0);
+        assert_eq!(job.commands, Some(2));
+        assert_eq!(job.failed_commands, 1);
+        assert_eq!(job.tokens(), 12_345);
+        let work = job
+            .thread
+            .iter()
+            .find(|i| i.kind == ItemKind::Work)
+            .unwrap();
+        assert_eq!(work.steps.len(), 2);
+        assert!(work.meta.as_deref().unwrap().starts_with("gpt-test · low"));
+        let result = job
+            .thread
+            .iter()
+            .find(|i| i.kind == ItemKind::Result)
+            .unwrap();
+        assert!(
+            result
+                .evidence
+                .as_deref()
+                .unwrap()
+                .contains("명령 2 (실패 1)")
+        );
+        assert!(result.evidence.as_deref().unwrap().contains("토큰 12.3k"));
+    }
+
+    #[test]
+    fn a_quota_check_belongs_only_to_the_next_job_of_its_project() {
+        let h = home("quota");
+        let q = "{\"v\":1,\"ts\":99,\"kind\":\"quota\",\"project\":\"/tmp/demo-proj\",\"job\":null,\"claude_session\":null,\"text\":\"→ 단계 1\"}";
+        write(&h, &[
+            q.into(),
+            ev(100.0, "job_open", ",\"job_name\":\"첫째\""),
+            "{\"v\":1,\"ts\":200,\"kind\":\"job_open\",\"project\":\"/tmp/demo-proj\",\"job\":\"J2\",\"claude_session\":null,\"job_name\":\"둘째\"}".into(),
+        ]);
+        let data = Store::with(&h, Codex::at(h.join("codex"))).refresh(300);
+        let first = data.jobs.iter().find(|j| j.name == "첫째").unwrap();
+        let second = data.jobs.iter().find(|j| j.name == "둘째").unwrap();
+        assert_eq!(first.stage, Some(1));
+        assert_eq!(second.stage, None);
+        assert!(second.thread.iter().all(|i| i.kind != ItemKind::Note));
     }
 }

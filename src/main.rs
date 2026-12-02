@@ -1,6 +1,7 @@
 mod demo;
 mod fmt;
 mod journal;
+mod link;
 mod model;
 mod show;
 mod store;

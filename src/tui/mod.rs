@@ -586,7 +586,7 @@ mod tests {
             "▣ ui-done.png",
             "claude 확인",
             "claude → 사용자",
-            "▸ 명령",
+            "개 접힘",
         ] {
             assert!(text.contains(needle), "missing {needle}\n{text}");
         }

@@ -1,7 +1,7 @@
 use super::theme;
 use super::{App, View};
 use crate::fmt;
-use crate::model::{Item, ItemKind, Job, Repo, RunState, Step};
+use crate::model::{Actor, Item, ItemKind, Job, Repo, RunState, Step, StepKind};
 use crate::text::{self, Md};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -339,8 +339,20 @@ pub fn preview_lines(app: &App, job: &Job, width: usize) -> Vec<Line<'static>> {
 }
 
 fn header_left(item: &Item) -> Vec<Span<'static>> {
-    let dot = span("● ", Style::new().fg(theme::actor(item.from)));
-    vec![dot, span(item.title(), theme::bold())]
+    match (item.kind, item.from) {
+        (ItemKind::Shot, _) => vec![
+            span("▣ ", theme::muted()),
+            span(item.body.clone(), theme::bold()),
+        ],
+        (_, Actor::Orch) => vec![
+            span("○ ", theme::muted()),
+            span(item.title(), theme::bold()),
+        ],
+        (_, from) => vec![
+            span("● ", Style::new().fg(theme::actor(from))),
+            span(item.title(), theme::bold()),
+        ],
+    }
 }
 
 fn header_right(app: &App, item: &Item) -> Vec<Span<'static>> {
@@ -432,22 +444,29 @@ fn body_lines(item: &Item, width: usize, expanded: bool, raw: bool) -> Vec<Line<
 }
 
 fn step_line(app: &App, step: &Step, width: usize) -> Line<'static> {
-    let left = if step.wait {
-        vec![
-            Span::raw("  "),
-            span(format!("… {}", step.text), theme::muted()),
-        ]
-    } else {
-        vec![
-            Span::raw("  "),
-            span("$ ", theme::muted()),
-            span(step.text.clone(), theme::plain()),
-        ]
+    let (mark, style) = match step.kind {
+        StepKind::Command => ("$ ", theme::plain()),
+        StepKind::Wait => ("… ", theme::muted()),
+        StepKind::Message => ("» ", theme::plain()),
+        StepKind::File => ("✎ ", theme::plain()),
+        StepKind::Image => ("▣ ", theme::plain()),
+        StepKind::Tool => ("◇ ", theme::plain()),
     };
-    let right = match (step.rc, step.secs) {
-        (_, Some(s)) if step.wait => vec![span(fmt::seconds(s), theme::muted())],
-        (Some(0), Some(s)) => vec![span(format!("✓ {}", fmt::seconds(s)), theme::plain())],
-        (Some(rc), s) => vec![
+    let left = vec![
+        Span::raw("  "),
+        span(mark, theme::muted()),
+        span(step.text.clone(), style),
+    ];
+    let right = match (step.kind, step.rc, step.secs) {
+        (StepKind::Command, Some(0), s) => vec![span(
+            format!(
+                "✓{}",
+                s.map(|s| format!(" {}", fmt::seconds(s)))
+                    .unwrap_or_default()
+            ),
+            theme::plain(),
+        )],
+        (StepKind::Command, Some(rc), s) => vec![
             span(format!("✗ {rc}"), Style::new().fg(theme::FAIL)),
             span(
                 s.map(|s| format!(" · {}", fmt::seconds(s)))
@@ -455,7 +474,13 @@ fn step_line(app: &App, step: &Step, width: usize) -> Line<'static> {
                 theme::muted(),
             ),
         ],
-        (None, _) => vec![span(format!("{} 실행 중", spinner(app)), theme::plain())],
+        (StepKind::Command, None, _) => {
+            vec![span(format!("{} 실행 중", spinner(app)), theme::plain())]
+        }
+        (StepKind::Wait | StepKind::Tool, _, Some(s)) => {
+            vec![span(fmt::seconds(s), theme::muted())]
+        }
+        _ => Vec::new(),
     };
     lr(left, right, width)
 }
@@ -463,7 +488,7 @@ fn step_line(app: &App, step: &Step, width: usize) -> Line<'static> {
 fn fold_line(hidden: usize) -> Line<'static> {
     Line::from(vec![
         Span::raw("  "),
-        span(format!("▸ 명령 {hidden}개 접힘"), theme::muted()),
+        span(format!("▸ {hidden}개 접힘"), theme::muted()),
     ])
 }
 

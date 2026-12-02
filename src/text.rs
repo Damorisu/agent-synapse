@@ -12,14 +12,12 @@ pub fn truncate(s: &str, max: usize) -> String {
         return String::new();
     }
     let mut out = String::new();
-    let mut used = 0;
     for ch in s.chars() {
-        let w = ch.width().unwrap_or(0);
-        if used + w > max - 1 {
+        out.push(ch);
+        if out.width() > max - 1 {
+            out.pop();
             break;
         }
-        out.push(ch);
-        used += w;
     }
     out.push('…');
     out
@@ -156,6 +154,14 @@ mod tests {
         assert!(lines.iter().all(|l| l.starts_with("  ")));
         assert!(lines.iter().all(|l| width(l) <= 20));
         assert!(lines.len() > 2);
+    }
+
+    #[test]
+    fn truncate_counts_variation_sequences_as_a_whole() {
+        let value = "\u{2764}\u{fe0f} long text";
+        for size in 0..8 {
+            assert!(width(&truncate(value, size)) <= size);
+        }
     }
 
     #[test]

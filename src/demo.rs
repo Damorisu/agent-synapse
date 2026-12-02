@@ -1,5 +1,7 @@
 use crate::fmt;
-use crate::model::{Actor, Commit, Data, Flow, Item, ItemKind, Job, Repo, Run, RunState, Step};
+use crate::model::{
+    Actor, Commit, Data, Flow, Item, ItemKind, Job, Repo, Run, RunState, Step, StepKind,
+};
 use crate::text;
 
 fn item(kind: ItemKind, from: Actor, to: Option<Actor>, at: i64, tag: &str, body: &str) -> Item {
@@ -102,19 +104,28 @@ fn report(at: i64, body: &str) -> Item {
 
 fn cmd(text: &str, rc: Option<i32>, secs: Option<f64>) -> Step {
     Step {
+        kind: StepKind::Command,
         text: text.into(),
         rc,
         secs,
-        wait: false,
+    }
+}
+
+fn note_step(kind: StepKind, text: &str) -> Step {
+    Step {
+        kind,
+        text: text.into(),
+        rc: None,
+        secs: None,
     }
 }
 
 fn wait(times: usize, secs: f64) -> Step {
     Step {
+        kind: StepKind::Wait,
         text: format!("대기 {times}회"),
         rc: Some(0),
         secs: Some(secs),
-        wait: true,
     }
 }
 
@@ -168,7 +179,7 @@ fn job(
     let commands = thread
         .iter()
         .flat_map(|i| &i.steps)
-        .filter(|s| !s.wait)
+        .filter(|s| s.kind == StepKind::Command)
         .count();
     let failed_commands = thread
         .iter()
@@ -317,9 +328,14 @@ pub fn data(now: i64) -> Data {
 
     let t = now - 7_900;
     let steps = vec![
+        note_step(
+            StepKind::Message,
+            "하단 탭 간격 값을 찾아 바꾸고 스크린샷으로 확인하겠습니다.",
+        ),
         cmd("rg -n \"tab_gap\" src", Some(0), Some(0.2)),
         cmd("sed -n '1,80p' src/ui/tabs.rs", Some(0), Some(0.1)),
-        cmd("python3 - <<'EOF' (tab_gap 8 -> 12)", Some(0), Some(0.1)),
+        note_step(StepKind::File, "src/ui/tabs.rs (+1 −1)"),
+        note_step(StepKind::File, "src/ui/theme.rs (+3 −1)"),
         cmd("cargo build --release", Some(0), Some(24.6)),
         cmd("cargo test --release", Some(101), Some(41.0)),
         cmd(
@@ -334,6 +350,7 @@ pub fn data(now: i64) -> Data {
         ),
         cmd("cargo test --release", Some(0), Some(38.2)),
         cmd("scripts/shot.sh after-tab-gap", Some(0), Some(6.1)),
+        note_step(StepKind::Image, ".shots/after-tab-gap-80x30.png 봄"),
         cmd("git add src/ui/tabs.rs src/ui/theme.rs", Some(0), Some(0.1)),
         cmd(
             "git commit -m \"feat: widen bottom tab gap\"",
@@ -383,7 +400,7 @@ pub fn data(now: i64) -> Data {
                 Actor::Codex,
                 RunState::Done,
                 "하단 탭 간격을 12로 바꾸고 커밋했다.\n\n- 커밋: `a1b2c3d` feat: widen bottom tab gap, `e4f5a6b` test: cover tab gap at 80 columns\n- 바꾼 파일: `src/ui/tabs.rs`, `src/ui/theme.rs`, `src/ui/render_tests.rs`\n- 스크린샷: `.shots/after-tab-gap-80x30.png`, `.shots/after-tab-gap-140x45.png`\n- 첫 테스트는 렌더 기대값 때문에 실패했고, 기대값을 고친 뒤 통과했다.",
-                "커밋 2 (a1b2c3d e4f5a6b) · 명령 14 (실패 1) · 사진 1 · 31.5k",
+                "커밋 2 (a1b2c3d e4f5a6b) · 명령 14 (실패 1) · 사진 1 · 토큰 31.5k",
             ),
             shot(t + 263, "ui-done.png"),
             check(t + 280, "out.md 읽음 · 사진 1장 봄"),
@@ -484,7 +501,7 @@ pub fn data(now: i64) -> Data {
                 Actor::Codex,
                 RunState::Done,
                 "`dupes` 명령을 만들었다. 3단계 해시로 1만 장에서 1.8초.",
-                "커밋 2 (c3d4e5f 9a8b7c6) · 명령 4 (실패 0) · 사진 0 · 41.2k",
+                "커밋 2 (c3d4e5f 9a8b7c6) · 명령 4 (실패 0) · 사진 0 · 토큰 41.2k",
             ),
             instruction(
                 t + 555,
@@ -514,7 +531,7 @@ pub fn data(now: i64) -> Data {
                 Actor::Codex,
                 RunState::Done,
                 "읽을 수 없는 파일에서 멈추는 문제를 고쳤다. 판단이 필요한 것 없음.",
-                "커밋 1 (5e6f7a8) · 명령 3 (실패 0) · 사진 0 · 17.0k",
+                "커밋 1 (5e6f7a8) · 명령 3 (실패 0) · 사진 0 · 토큰 17.0k",
             ),
             check(t + 690, "out.md 2개 읽음"),
             close(t + 700, "close · 정리 완료"),
@@ -580,8 +597,8 @@ pub fn data(now: i64) -> Data {
             request(t - 30, "README를 영어로 옮겨 줘"),
             instruction(t, "docs", Actor::Codex, "# README 번역\n\n`README.md`를 영어로 옮긴다."),
             instruction(t + 20, "docs", Actor::Codex, "# 사용법 번역\n\n`docs/usage.md`를 영어로 옮긴다."),
-            result(t + 140, "docs", Actor::Codex, RunState::Done, "겹침 · 같은 역할(docs)이 동시에 실행되어 결과·로그가 섞였을 수 있음.\n\nREADME를 영어로 옮겼다.", "커밋 1 · 명령 2 (실패 0) · 사진 0 · 9.8k"),
-            result(t + 150, "docs", Actor::Codex, RunState::Done, "겹침 · 같은 역할(docs)이 동시에 실행되어 결과·로그가 섞였을 수 있음.\n\n사용법 문서를 영어로 옮겼다.", "커밋 1 · 명령 2 (실패 0) · 사진 0 · 9.1k"),
+            result(t + 140, "docs", Actor::Codex, RunState::Done, "겹침 · 같은 역할(docs)이 동시에 실행되어 결과·로그가 섞였을 수 있음.\n\nREADME를 영어로 옮겼다.", "커밋 1 · 명령 2 (실패 0) · 사진 0 · 토큰 9.8k"),
+            result(t + 150, "docs", Actor::Codex, RunState::Done, "겹침 · 같은 역할(docs)이 동시에 실행되어 결과·로그가 섞였을 수 있음.\n\n사용법 문서를 영어로 옮겼다.", "커밋 1 · 명령 2 (실패 0) · 사진 0 · 토큰 9.1k"),
             check(t + 170, "확인 기록 없음"),
         ],
     ));

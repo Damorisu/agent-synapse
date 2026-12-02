@@ -1,5 +1,5 @@
 use crate::fmt;
-use crate::model::{Data, ItemKind, Job};
+use crate::model::{Data, ItemKind, Job, StepKind};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
@@ -59,12 +59,21 @@ pub fn markdown(job: &Job, now: i64) -> String {
         if !item.steps.is_empty() {
             s.push('\n');
             for step in &item.steps {
-                let result = match (step.rc, step.secs) {
-                    (Some(0), Some(t)) => format!("✓ {}", fmt::seconds(t)),
-                    (Some(rc), _) => format!("✗ {rc}"),
-                    (None, _) => "실행 중".into(),
+                let secs = step
+                    .secs
+                    .map(|t| format!(" ({})", fmt::seconds(t)))
+                    .unwrap_or_default();
+                let line = match (step.kind, step.rc) {
+                    (StepKind::Command, Some(0)) => format!("`$ {}` — ✓{secs}", step.text),
+                    (StepKind::Command, Some(rc)) => format!("`$ {}` — ✗ {rc}{secs}", step.text),
+                    (StepKind::Command, None) => format!("`$ {}` — 실행 중", step.text),
+                    (StepKind::Wait, _) => format!("… {}{secs}", step.text),
+                    (StepKind::Message, _) => format!("» {}", step.text),
+                    (StepKind::File, _) => format!("✎ {}", step.text),
+                    (StepKind::Image, _) => format!("▣ {}", step.text),
+                    (StepKind::Tool, _) => format!("◇ {}{secs}", step.text),
                 };
-                let _ = writeln!(s, "- `$ {}` — {result}", step.text);
+                let _ = writeln!(s, "- {line}");
             }
         }
         if let Some(e) = &item.evidence {

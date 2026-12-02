@@ -109,12 +109,22 @@ pub enum ItemKind {
     Report,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StepKind {
+    Command,
+    Wait,
+    Message,
+    File,
+    Image,
+    Tool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Step {
+    pub kind: StepKind,
     pub text: String,
     pub rc: Option<i32>,
     pub secs: Option<f64>,
-    pub wait: bool,
 }
 
 #[derive(Clone, Debug)]
