@@ -8,7 +8,7 @@ It is built to sit in a split pane under [tokendex](https://github.com/Damorisu/
 
 ## Status
 
-Real hand-offs are recorded by a small hook in `orch` (the script that launches Codex and agy workers in Ghostty split panes) and shown live: instructions, results, logs, screenshots and the commits each worker made. Codex workers are linked to their session logs, so the thread lists every command (exit code, duration), file edit, image the worker opened and the tokens it used. The Claude Code session that delegated the work is linked too: the user's request, Claude's stated decision before delegating, whether Claude actually opened the result and screenshots, and Claude's report back. The commits view reads each recorded project's repository and labels every commit with the job and worker that made it, or marks it as made outside any job. Search, opening originals and agy conversation linking come next; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
+Real hand-offs are recorded by a small hook in `orch` (the script that launches Codex and agy workers in Ghostty split panes) and shown live: instructions, results, logs, screenshots and the commits each worker made. Codex workers are linked to their session logs, so the thread lists every command (exit code, duration), file edit, image the worker opened and the tokens it used. The Claude Code session that delegated the work is linked too: the user's request, Claude's stated decision before delegating, whether Claude actually opened the result and screenshots, and Claude's report back. The commits view reads each recorded project's repository and labels every commit with the job and worker that made it, or marks it as made outside any job. agy conversation linking comes next, once agy workers have been recorded; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
 
 ## Features
 
@@ -47,7 +47,10 @@ Records live in `~/.agent-synapse` (`AGENT_SYNAPSE_HOME`): `journal/*.jsonl` eve
 | `--job <ID\|NAME>` | Job to select or open |
 | `--theme <light\|dark>` | SVG colours for `--screenshot` (default `light`) |
 | `--json` | Print all jobs as JSON and exit |
-| `show [--demo] [JOB\|NAME\|last]` | Print one job's thread as Markdown |
+| `show [--demo] [JOB\|NAME\|last]` | Print one job's thread as Markdown, with the original file of every item |
+| `doctor` | Check the `orch` hook, the record folder and the linked Codex and Claude logs |
+| `import [--dry-run]` | Add past Codex `exec` sessions (from before the hook) as imported jobs, marked `~` |
+| `prune --older-than <N>d [--shots-only] [--dry-run]` | Delete old archive copies (the event journal is kept) |
 
 | Key | Action |
 | --- | --- |
@@ -57,6 +60,9 @@ Records live in `~/.agent-synapse` (`AGENT_SYNAPSE_HOME`): `journal/*.jsonl` eve
 | `Enter` | Open a job's thread, expand or collapse an item |
 | `n` / `N`, `{` / `}` | Next / previous key item, instruction |
 | `v` | Show the raw text of instructions and results |
+| `o` / `y` / `Y` | Open the selected item's original file, copy its path, copy the whole thread as Markdown |
+| `l` | Show the worker's log (line numbers, `F` follows the end) |
+| `/` | Search jobs by name, instruction, result, conversation or worker step; `Esc` clears |
 | `Tab` | Jobs ↔ commits |
 | `p` / `a` / `s` | Project / agent / state filter |
 | `F` | Follow new jobs |

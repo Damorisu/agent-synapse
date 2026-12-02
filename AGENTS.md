@@ -46,6 +46,28 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-02 단계 5 검토 · 커밋 · push · 태그 준비
+- add398a 이후를 검토했다. import 세션 ID의 경로 이탈을 막고 기록 하위 폴더의 심볼릭 링크를 거부하며 본문을 0600 임시 파일로 교체한다. 본문 쓰기 실패는 오류로 끝낸다. prune은 심볼릭 링크인 archive·프로젝트·작업·사진 폴더를 건너뛰고 날짜 계산 오버플로를 막았다.
+- 빈 스레드의 로그 키 패닉과 doctor가 파일 이름순으로 마지막 이벤트를 고르던 오류를 고쳤다. 명세의 y 키를 원본 경로 복사로 정정하고 prune 파일명·agy 의존성 단계를 맞췄다.
+- 검증: 경고를 오류로 처리한 release 테스트 43개, release 빌드와 diff 공백 검사 통과. 실데이터는 읽기만 했다: import dry-run 169개 후보·실제 기록 7개 제외, prune 30일 dry-run 0개, doctor 문제 없음. import·prune 쓰기는 실행하지 않았다.
+- 스크린샷: `.shots/after-stage5-review-{jobs,thread,commits}-93x37.{svg,png}`, `.shots/after-stage5-review-jobs-93x37-dark.{svg,png}`, `.shots/after-stage5-review-jobs-83x55.{svg,png}`. 기본 PNG 변환 실패 후 글꼴 지정으로 변환하고 thread를 확인했다. 실데이터 이미지는 커밋하지 않는다.
+- 결정: 사용자 설정 작성자·커미터로 지정한 세 커밋을 만들고 일반 push한다. demo 모델 초기화는 첫 커밋에 포함해 빌드를 유지한다. CI 통과 시 마지막 커밋에 주석 태그 v0.5.0을 push하며 릴리스는 만들지 않는다.
+- 남은 문제: push·CI·태그 결과는 최종 보고에 남긴다. 추가 판단 사항 없음.
+
+### 2026-12-02 단계 5 마무리: import·prune·성능
+- `synapse import [--dry-run]`: 과거 codex exec 세션(`.zst` 포함) 168개를 가져왔다(실제 기록과 겹치는 7개는 건너뜀). `journal/import.jsonl`·`archive/imported/<세션>/`에 0600/0700으로 쓰고, 다시 실행하면 새로 만든다. 화면 표시 `~ … (가져옴)`. 세션 메타의 계정 정보는 읽지 않는다.
+- `synapse prune --older-than <N>d [--shots-only] [--dry-run]`: archive 작업 폴더를 이름의 날짜로 골라 지운다. journal은 지우지 않는다.
+- 성능: 가져온 뒤 시작이 0.75초였다. 원인은 codex 세션을 하나씩 읽는 것(→ 캐시에 없는 것을 스레드로 미리 읽음)과 매 갱신마다 모든 프로젝트에 git을 부르는 것(→ 커밋 화면에서 보는 프로젝트 하나만 필요할 때 읽음)이었다. `--json` 0.13초, 커밋 화면 0.22초로 줄었다.
+- 결정: agy 대화 추정 연결과 로그 안 찾기는 단계 6으로 옮겼다. 실제 agy 워커 기록이 아직 없어 검증할 수 없다.
+- 검증: 테스트 43개(import·prune 포함), 경고 0, clippy 0.
+
+### 2026-12-02 단계 5 앞부분: 원본 열기·복사·로그·찾기·doctor
+- 스레드 항목마다 원본 경로(`Item.source`)를 둔다: 지시·결과는 archive의 `in.md`·`out.md`, 워커 작업은 codex rollout(없으면 로그), 사진은 사진 파일, 요청·판단·확인·보고는 claude 세션 파일. 워커 작업은 로그 경로(`Item.log`)도 둔다. `synapse show`에 `원본:` 줄로 보인다.
+- 키: `o` 원본 열기(`open`, 글 파일은 `open -t`), `y` 경로 복사, `Y` 스레드 Markdown 복사(`pbcopy`), `l` 로그 보기(줄 번호, 마지막 2,000줄, `F` 끝 따라가기, 휠), `/` 찾기(작업명·본문·워커 단계, 목록 필터, 스레드는 처음 맞는 항목으로, `Esc` 해제). 도움말과 키 줄을 고쳤다.
+- `synapse doctor`: orch 훅·jq·기록 폴더 권한·이벤트 수·마지막 이벤트·archive 크기·codex·claude 세션 위치 점검. 이 컴퓨터에서 문제 없음.
+- 검증: 테스트 41개(찾기 필터·해제·처음 맞는 항목, 로그 보기 줄 번호·이동·돌아가기 포함), 경고 0, clippy 0.
+- 남은 문제: 단계 5 나머지(`import`, `prune`, agy 대화 추정 연결, 로그 안 찾기). `o`·`y`는 macOS `open`·`pbcopy`에 기대므로 테스트하지 않는다.
+
 ### 2026-12-02 단계 4 검토 · 커밋 · push · 태그 준비
 - 단계 4 변경과 명세 6.5를 검토했다. 원격 최근 1,000개만 검사하던 올림 판정을 도달 가능한 전체 이력으로 고쳤고, 첫 기록 전 60초도 작업 밖으로 취급하던 경계를 없앴다. 원격 유무·올림·로컬 커밋과 첫 기록 직전 커밋 회귀 검사를 보강했다.
 - 검증: `RUSTFLAGS="-D warnings" cargo test --release` 39개, release 빌드 경고 0, `git diff --check` 통과. 실데이터 22개 중 기록 이후 9개가 journal 실행 전후 head와 작업 표시에 일치하고 나머지 13개는 기록 전이다. Git 호출은 읽기 명령이며 `GIT_OPTIONAL_LOCKS=0`을 쓴다.
