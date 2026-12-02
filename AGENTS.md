@@ -46,6 +46,20 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-02 단계 3 검토 · 커밋 · push · 태그 준비
+- `5264884` 이후 단계 3 변경을 검토했다. 첫 실행 경계를 job_open 대신 실제 run_start로 고쳐 그 사이의 요청·판단 누락을 막았다. 같은 메시지의 앞 80자가 같은 블록이 사라지는 중복 판정과 도구 입력 2000자 뒤 확인 경로 누락도 고쳤다. thinking과 도구 입출력 본문은 Claude 화면 항목에 넣지 않는다.
+- 검증: `RUSTFLAGS="-D warnings" cargo test --release` 36개, clippy 경고 0, `git diff --check` 통과. 실데이터 `단계 2 커밋`의 요청("이어서 작업해라"), 19:37 out.md 열람, 19:38~19:39 보고 두 문장을 원본 지휘 세션과 대조했다.
+- 스크린샷: `.shots/after-stage3-review-{jobs,thread,commits}-93x37.{svg,png}`, `.shots/after-stage3-review-jobs-93x37-dark.{svg,png}`, `.shots/after-stage3-review-jobs-83x55.{svg,png}`. 기본 PNG 변환 실패 뒤 글꼴을 지정해 변환하고 thread를 확인했다. 실데이터 이미지는 커밋하지 않는다.
+- 결정: 사용자 git 설정의 작성자·커미터로 지정한 코드·문서 두 커밋을 만들고 일반 push한다. CI 통과 시 마지막 커밋에 주석 태그 `v0.3.0`을 만들어 push하며 릴리스는 만들지 않는다. 별도로 준비된 단계 4 `src/link/git.rs`는 포함하지 않는다.
+- 남은 문제: push·CI·태그 결과는 최종 보고에 남긴다. 추가 판단 사항 없음.
+
+### 2026-12-02 단계 3: claude 세션 연결
+- `src/link/claude.rs`: 지휘 세션(`~/.claude/projects/*/<id>.jsonl`)을 증분으로 읽어 사용자 말(`origin.kind == "human"`, 도중에 보낸 `queued_command`), assistant 텍스트, 도구 호출을 뽑는다. thinking은 읽지 않는다. 작업마다 요청·판단·확인(`out.md 읽음`, `사진 N장 봄`)·보고 구간을 계산한다.
+- `src/store.rs`: 스레드에 요청·판단(quota와 합침)·확인·보고 항목을 넣고 흐름 요약을 채운다. 보고 구간은 작업 끝부터 다음 턴 또는 같은 세션의 다음 작업 전까지다. 상대 경로 `.runs/<역할>.out.md`는 세션의 작업 폴더 프로젝트이거나 입력에 프로젝트 경로가 있을 때만 확인으로 인정한다.
+- `synapse show`: 본문 제목을 두 단계 낮춰 항목 제목과 섞이지 않게 했다.
+- 검증: 테스트 35개(경고 0, clippy 0). 실데이터에서 `단계 2 커밋` 작업이 사용자 요청("이어서 작업해라") → 판단 → 지시 → 작업(명령 30, 실패 1) → 결과 → 사진 → 확인(out.md 읽음) → 정리 → 보고로 이어졌고, 동시에 돌던 AI_DOC 작업도 절대 경로로 확인이 잡혔다. 증거 `.shots/stage3-real-*`(커밋하지 않음).
+- 남은 문제: 커밋 화면 실데이터(단계 4), agy 대화 연결·찾기·import·prune·doctor(단계 5).
+
 ### 2026-12-02 단계 2 검토 · 커밋 · push · 태그 준비
 - `5780e61` 이후 전체 변경을 검토했다. commentary 외 메시지·명령이 아닌 도구 입력의 단계 노출, 긴 로그에서 세션 ID 누락, sleep 복합 명령의 실패 누락, 같은 초의 세션 캐시 갱신, diff 본문의 `+++`·`---` 집계를 고쳤다. 유니코드 조합 문자 자르기의 폭 초과도 고쳤다.
 - 검증: `RUSTFLAGS="-D warnings" cargo test --release` 33개, clippy 경고 0, `git diff --check` 통과. 실데이터 `CI 수정·태그`의 명령 11개를 해당 rollout과 원문·순서까지 대조했고 실패 0·커밋 2가 일치했다. 실데이터 작업 5개의 스레드를 60·83·93·220칸에서 렌더했다.

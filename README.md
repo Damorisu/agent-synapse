@@ -8,7 +8,7 @@ It is built to sit in a split pane under [tokendex](https://github.com/Damorisu/
 
 ## Status
 
-Real hand-offs are recorded by a small hook in `orch` (the script that launches Codex and agy workers in Ghostty split panes) and shown live: instructions, results, logs, screenshots and the commits each worker made. Codex workers are linked to their session logs, so the thread lists every command (exit code, duration), file edit, image the worker opened and the tokens it used. The Claude side of the conversation (the user's request, Claude's check and report) comes next; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
+Real hand-offs are recorded by a small hook in `orch` (the script that launches Codex and agy workers in Ghostty split panes) and shown live: instructions, results, logs, screenshots and the commits each worker made. Codex workers are linked to their session logs, so the thread lists every command (exit code, duration), file edit, image the worker opened and the tokens it used. The Claude Code session that delegated the work is linked too: the user's request, Claude's stated decision before delegating, whether Claude actually opened the result and screenshots, and Claude's report back. The commits view on real repositories comes next; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
 
 ## Features
 

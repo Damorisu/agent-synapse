@@ -201,12 +201,15 @@ synapse는 이 조각들을 **작업 하나의 대화 스레드**(사용자 요�
 - 단계가 많으면 마지막 5개와 실패한 명령만 보이고 나머지는 구간마다 `▸ N개 접힘`으로 접는다. 세션을 찾으면 로그 꼬리 대신 단계를 보이고, 실패했는데 실패한 명령이 없으면 로그 꼬리도 함께 보인다.
 - 결과 항목의 `근거`: `커밋 N (해시) · 명령 N (실패 M) · 사진 N · 토큰 N`.
 
-**지휘 claude 세션에서 뽑는 것** (thinking 블록과 도구 입출력 본문은 쓰지 않는다):
+**지휘 claude 세션에서 뽑는 것** (thinking 블록과 도구 입출력 본문은 화면에 보이지 않는다):
 
-- 사용자 요청: 작업의 첫 `run_start` 직전의 마지막 사용자 프롬프트(도구 결과가 아닌 user 메시지).
-- claude 판단: 그 프롬프트부터 첫 `run_start`까지의 assistant 텍스트 블록. 같은 구간의 `quota` 이벤트도 함께 보인다.
-- claude 확인: 각 실행의 `exec_end` 뒤부터 다음 사용자 프롬프트 전까지, 그 실행의 `out.md`(`.runs/<역할>.out.md` 또는 archive 경로)나 사진 경로를 입력에 담은 도구 호출(`Read`, `cat` 등). 있으면 `out.md 읽음 · 사진 N장 봄`, 없으면 `확인 기록 없음`.
-- claude 보고: 작업의 마지막 `wait_done` 뒤부터 다음 사용자 프롬프트 전까지의 assistant 텍스트 블록.
+- 세션 파일: `run_start.claude_session` → `~/.claude/projects/*/<id>.jsonl` (`CLAUDE_CONFIG_DIR`). 증분으로 읽고, 한 줄에 내용 블록 하나씩 나오므로 (메시지 ID, 블록 전체 내용)으로 중복을 거른다.
+- 사용자 말: `type == "user"`이고 `origin.kind == "human"`이며 `isMeta`가 아닌 줄(작업 끝남 알림 `task-notification`, `<system-reminder>`, `<command-…>` 제외). 작업 도중 보낸 말은 `attachment.type == "queued_command"`의 `prompt`다. 앞의 것만 턴 경계로 쓴다.
+- 사용자 요청: 작업의 첫 `run_start` 직전의 마지막 사용자 말(도중에 보낸 말 포함).
+- claude 판단: 그 요청(또는 같은 프로젝트의 이전 작업 시작) 뒤부터 첫 `run_start` 전까지의 assistant 텍스트 블록. 같은 구간의 `quota` 기록이 머리에 붙는다.
+- claude 확인: 작업이 끝난 뒤부터 다음 턴(또는 같은 세션의 다음 작업) 전까지의 도구 호출 중, 입력에 그 실행의 `out.md` 경로(절대 경로, archive 경로, 또는 `.runs/<역할>.out.md`)가 있으면 `out.md 읽음`, `Read`로 그 작업의 사진 파일을 열었으면 `사진 N장 봄`. 상대 경로는 작업 프로젝트가 claude 세션의 작업 폴더(세션 파일이 있는 폴더 이름 = 경로의 영숫자 외 글자를 `-`로 바꾼 것)이거나 입력에 프로젝트 경로가 있을 때만 인정한다(동시에 도는 다른 프로젝트의 같은 역할과 섞이지 않게). 아무것도 없으면 `확인 기록 없음`.
+- claude 보고: 같은 구간의 assistant 텍스트 블록.
+- 세션 파일을 찾지 못하면(사람이 직접 orch를 부른 경우 등) 요청·확인 칸은 `claude 세션 연결 전`으로 보인다.
 
 **agy**: 결과는 `out.md`, 로그는 `log`(표준 오류)로 보인다. 대화 연결은 단계 5의 추정 연결이다. agy 폴더에는 쓰지 않으며 SQLite는 `immutable=1`로 연다(tokendex 규칙과 같음).
 
@@ -432,7 +435,7 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `src/show.rs` | `synapse show`의 Markdown, `--json` 스냅샷 |
 | `src/archive.rs` | prune (단계 5) |
 | `src/link/codex.rs` | rollout(`.zst` 포함) → 단계·토큰·모델, 세션 파일 찾기(날짜 폴더 → 전체 목록), 크기·수정 시각 캐시 |
-| `src/link/claude.rs` | 지휘 세션 → 사용자 요청·claude 판단·보고 |
+| `src/link/claude.rs` | 지휘 세션 증분 읽기, 사용자 말·텍스트·도구 호출 추출, 요청·판단·확인·보고 구간 계산 |
 | `src/link/agy.rs` | 대화 db 추정 연결 (`immutable=1`) |
 | `src/link/git.rs` | 올림 여부·작업 밖 커밋·저장소 상태 (단계 4, 읽기 명령만). 실행별 커밋은 단계 1에서 `store.rs`가 구한다 |
 | `src/text.rs` | 한글 폭 줄바꿈, Markdown 가볍게 바꾸기 |
