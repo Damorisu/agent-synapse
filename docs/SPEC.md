@@ -220,10 +220,10 @@ synapse는 이 조각들을 **작업 하나의 대화 스레드**(사용자 요�
 
 ### 6.5 형상관리 연결
 
-- 실행이 만든 커밋: `run_start.git.head`..`exec_end.git.head` 범위를 `git log --format=...`와 `--numstat`으로 읽는다. 브랜치를 바꿨거나 이력을 고쳐 범위가 끊기면 `≈`와 함께 `exec_end.git.head`만 보인다.
-- 올림 여부: 커밋이 `upstream`의 조상이면 `↑ 올림`, 아니면 `로컬만`(`git merge-base --is-ancestor`).
-- 작업 밖 커밋: 프로젝트 커밋 중 어느 실행 범위에도 들지 않는 것. orch 훅 설치 전 커밋은 `기록 전`으로 따로 표시한다.
-- synapse가 부르는 git은 읽기 명령(`log`, `rev-parse`, `merge-base`, `status`)뿐이고 `GIT_OPTIONAL_LOCKS=0`으로 실행해 저장소 잠금 파일을 만들지 않는다.
+- 실행이 만든 커밋: `run_start.git.head`..`exec_end.git.head` 범위의 `git log --format=%h`(캐시). 근거 줄과 커밋 화면이 같은 값을 쓴다. 범위가 없거나 git 저장소가 아니면 `커밋 정보 없음`.
+- 커밋 화면: 기록에 나온 프로젝트마다 `git log -n 200 --numstat`(증감), `git branch --show-current`, `@{u}`(없으면 `원격 없음`), `git rev-list --left-right --count @{u}...HEAD`(올릴·받을 수), `git status --porcelain` 줄 수를 10초마다 읽는다.
+- 커밋마다: 실행 범위에 들면 `에이전트·역할 › 작업`(Enter로 그 스레드), 그 프로젝트의 첫 기록보다 앞서면 `기록 전`, 그 밖은 `작업 밖`. `@{u}`에서 도달 가능한 커밋이면 `↑ 올림`, 아니면 `로컬만`, 원격이 없으면 `—`.
+- synapse가 부르는 git은 읽기 명령(`log`, `rev-parse`, `rev-list`, `branch`, `status`)뿐이고 `GIT_OPTIONAL_LOCKS=0`으로 실행해 저장소 잠금 파일을 만들지 않는다.
 
 ## 7. 화면
 
@@ -437,7 +437,7 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `src/link/codex.rs` | rollout(`.zst` 포함) → 단계·토큰·모델, 세션 파일 찾기(날짜 폴더 → 전체 목록), 크기·수정 시각 캐시 |
 | `src/link/claude.rs` | 지휘 세션 증분 읽기, 사용자 말·텍스트·도구 호출 추출, 요청·판단·확인·보고 구간 계산 |
 | `src/link/agy.rs` | 대화 db 추정 연결 (`immutable=1`) |
-| `src/link/git.rs` | 올림 여부·작업 밖 커밋·저장소 상태 (단계 4, 읽기 명령만). 실행별 커밋은 단계 1에서 `store.rs`가 구한다 |
+| `src/link/git.rs` | 저장소 상태·최근 커밋·증감·올림 여부 (읽기 명령만, 10초 캐시). 실행별 커밋 범위는 `store.rs`가 구한다 |
 | `src/text.rs` | 한글 폭 줄바꿈, Markdown 가볍게 바꾸기 |
 | `src/search.rs` | 백그라운드 검색 |
 | `src/import.rs`, `src/doctor.rs` | 하위 명령 |
