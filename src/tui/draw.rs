@@ -21,6 +21,15 @@ fn title(t: impl Into<String>, style: Style) -> Line<'static> {
     Line::from(Span::styled(format!(" {} ", t.into()), style))
 }
 
+fn neutral_title(mut line: Line<'static>) -> Line<'static> {
+    for span in &mut line.spans {
+        if span.style.fg.is_none() {
+            span.style.fg = Some(ratatui::style::Color::Reset);
+        }
+    }
+    line
+}
+
 fn panel(
     f: &mut Frame,
     area: Rect,
@@ -40,6 +49,8 @@ fn panel(
             style,
         ))
     };
+    let top = (neutral_title(top.0), neutral_title(top.1));
+    let bottom = (neutral_title(bottom.0), neutral_title(bottom.1));
     let (tl, tr) = top;
     let (bl, br) = bottom;
     let tl = fit(tl, &tr);
@@ -492,4 +503,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let msg = text::truncate(&msg, area.width as usize);
     f.buffer_mut().set_string(footer.x, footer.y, msg, style);
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn title_spans_reset_border_colour() {
+        let line = neutral_title(Line::from(vec![
+            Span::raw("제목"),
+            Span::styled("표식", Style::new().fg(Color::Red)),
+        ]));
+        assert_eq!(line.spans[0].style.fg, Some(Color::Reset));
+        assert_eq!(line.spans[1].style.fg, Some(Color::Red));
+    }
 }

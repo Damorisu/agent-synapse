@@ -147,7 +147,7 @@ pub fn job_header(width: usize) -> Line<'static> {
     Line::from(span(s, theme::muted()))
 }
 
-fn runs_cell(job: &Job) -> String {
+fn runs_cell(job: &Job, width: usize) -> String {
     let mut parts: Vec<String> = job
         .runs
         .iter()
@@ -159,10 +159,27 @@ fn runs_cell(job: &Job) -> String {
             format!("{}·{}{mark}", r.role, r.agent.name())
         })
         .collect();
-    if job.runs.iter().any(|r| r.overlap) {
-        parts.push("겹침".into());
+    let overlap = job.runs.iter().any(|r| r.overlap);
+    let total = parts.len();
+    for shown in (0..=total).rev() {
+        let mut visible = parts[..shown].to_vec();
+        if shown < total {
+            visible.push(format!("+{}", total - shown));
+        }
+        if overlap {
+            visible.push("겹침".into());
+        }
+        let value = visible.join(" ");
+        if text::width(&value) <= width {
+            return value;
+        }
     }
-    parts.join(" ")
+    parts.clear();
+    if overlap {
+        "겹침".into()
+    } else {
+        String::new()
+    }
 }
 
 fn right_num(s: String, w: usize) -> String {
@@ -191,7 +208,10 @@ fn job_row(app: &App, job: &Job, width: usize) -> Line<'static> {
     };
     spans.push(span(text::pad(&title, c.title), theme::bold()));
     if c.runs > 0 {
-        spans.push(span(text::pad(&runs_cell(job), c.runs), theme::plain()));
+        spans.push(span(
+            text::pad(&runs_cell(job, c.runs), c.runs),
+            theme::plain(),
+        ));
     }
     let dur = if job.active() {
         fmt::elapsed(job.duration(app.now))
@@ -736,5 +756,31 @@ pub fn blocks_for(app: &App, view: View, width: usize) -> Vec<Block> {
         View::Commits => commit_blocks(app, width),
         View::Help => help_blocks(width),
         View::Log => log_blocks(app, width),
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+
+    #[test]
+    fn runs_are_whole_and_overlap_survives() {
+        let data = crate::demo::data(1_796_132_400);
+        for job in &data.jobs {
+            for width in [10, 20, 26, 40] {
+                let cell = runs_cell(job, width);
+                assert!(text::width(&cell) <= width);
+                if job.runs.iter().any(|r| r.overlap) {
+                    assert!(cell.contains("겹침"));
+                }
+                for word in cell.split_whitespace().filter(|s| s.contains('·')) {
+                    assert!(
+                        job.runs
+                            .iter()
+                            .any(|r| word == format!("{}·{}", r.role, r.agent.name()))
+                    );
+                }
+            }
+        }
     }
 }
