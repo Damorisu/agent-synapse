@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 struct Tail {
     ino: u64,
+    head: Vec<u8>,
     offset: u64,
     pending: Vec<u8>,
     events: Vec<Value>,
@@ -49,7 +50,10 @@ impl Journal {
                 }
                 seen.push(path.clone());
                 let tail = self.files.entry(path.clone()).or_default();
-                if tail.ino != meta.ino() || meta.len() < tail.offset {
+                if tail.ino != meta.ino()
+                    || meta.len() < tail.offset
+                    || !same_head(&path, &tail.head)
+                {
                     *tail = Tail {
                         ino: meta.ino(),
                         ..Tail::default()
@@ -73,6 +77,19 @@ impl Journal {
     }
 }
 
+const HEAD: usize = 64;
+
+fn same_head(path: &Path, head: &[u8]) -> bool {
+    if head.is_empty() {
+        return true;
+    }
+    let mut buf = vec![0; head.len()];
+    File::open(path)
+        .and_then(|mut f| f.read_exact(&mut buf))
+        .map(|_| buf == head)
+        .unwrap_or(false)
+}
+
 fn read_more(path: &Path, tail: &mut Tail, bad: &mut usize) -> bool {
     let Ok(mut f) = File::open(path) else {
         return false;
@@ -84,6 +101,9 @@ fn read_more(path: &Path, tail: &mut Tail, bad: &mut usize) -> bool {
     let Ok(n) = f.read_to_end(&mut buf) else {
         return false;
     };
+    if tail.offset == 0 {
+        tail.head = buf[..buf.len().min(HEAD)].to_vec();
+    }
     tail.offset += n as u64;
     tail.pending.extend_from_slice(&buf);
     let Some(last) = tail.pending.iter().rposition(|&b| b == b'\n') else {
@@ -161,8 +181,7 @@ mod tests {
         let mut j = Journal::new(&d);
         j.poll();
         assert_eq!(j.events().len(), 2);
-        std::fs::remove_file(&dec).unwrap();
-        append(&dec, "{\"ts\":1,\"kind\":\"first\"}\n");
+        std::fs::write(&dec, "{\"ts\":1,\"kind\":\"first\"}\n").unwrap();
         assert!(j.poll());
         let kinds: Vec<&str> = j
             .events()
