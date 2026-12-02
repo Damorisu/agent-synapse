@@ -153,6 +153,7 @@ fn run(
         }),
         archive: None,
         codex_session: None,
+        commits: Vec::new(),
     }
 }
 
@@ -723,6 +724,7 @@ fn data_repos(jobs: &[Job], now: i64) -> Vec<Repo> {
         .map(|p| Repo {
             project: p.into(),
             branch: "main".into(),
+            upstream: Some("origin/main".into()),
             ahead: 0,
             behind: 0,
             dirty: 0,
@@ -753,6 +755,7 @@ fn data_repos(jobs: &[Job], now: i64) -> Vec<Repo> {
                 added,
                 removed,
                 pushed: true,
+                recorded: true,
             });
         }
     }
@@ -766,6 +769,7 @@ fn data_repos(jobs: &[Job], now: i64) -> Vec<Repo> {
             added: 1,
             removed: 1,
             pushed: false,
+            recorded: true,
         });
         weather.ahead = 1;
         weather.dirty = 2;

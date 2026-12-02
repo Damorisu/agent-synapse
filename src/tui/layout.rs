@@ -583,11 +583,14 @@ pub fn repo_for(app: &App) -> Option<&Repo> {
 }
 
 pub fn repo_status(repo: &Repo) -> String {
-    let sync = match (repo.ahead, repo.behind) {
-        (0, 0) => "origin과 같음".to_string(),
-        (a, 0) => format!("올리지 않은 커밋 {a}"),
-        (0, b) => format!("받지 않은 커밋 {b}"),
-        (a, b) => format!("올릴 {a} · 받을 {b}"),
+    let sync = match (repo.upstream.as_deref(), repo.ahead, repo.behind) {
+        (None, _, _) => "원격 없음".to_string(),
+        (Some(up), 0, 0) => format!("{up}과 같음"),
+        (_, a, b) => match (a, b) {
+            (a, 0) => format!("올리지 않은 커밋 {a}"),
+            (0, b) => format!("받지 않은 커밋 {b}"),
+            (a, b) => format!("올릴 {a} · 받을 {b}"),
+        },
     };
     format!("{} · {sync} · 바뀐 파일 {}", repo.branch, repo.dirty)
 }
@@ -601,7 +604,7 @@ pub fn commit_blocks(app: &App, width: usize) -> Vec<Block> {
         72.. => 22,
         _ => 0,
     };
-    let diff_w = 10;
+    let diff_w = 13;
     let push_w = 8;
     let subj_w = width.saturating_sub(9 + by_w + diff_w + push_w);
     let mut out = Vec::new();
@@ -616,12 +619,16 @@ pub fn commit_blocks(app: &App, width: usize) -> Vec<Block> {
         b.mark_head();
         let mut spans = vec![
             span(format!("{:<9}", c.hash), theme::muted()),
-            span(text::pad(&c.subject, subj_w), theme::plain()),
+            span(
+                format!("{} ", text::pad(&c.subject, subj_w.saturating_sub(1))),
+                theme::plain(),
+            ),
         ];
         if by_w > 0 {
             let (t, s) = match &c.by {
                 Some(by) => (by.clone(), theme::plain()),
-                None => ("작업 밖".to_string(), theme::state(RunState::Stale)),
+                None if c.recorded => ("작업 밖".to_string(), theme::state(RunState::Stale)),
+                None => ("기록 전".to_string(), theme::muted()),
             };
             spans.push(span(text::pad(&t, by_w), s));
         }
@@ -630,13 +637,13 @@ pub fn commit_blocks(app: &App, width: usize) -> Vec<Block> {
             theme::muted(),
         ));
         spans.push(Span::raw(" "));
-        spans.push(if c.pushed {
-            span(right_num("↑ 올림".into(), push_w), theme::plain())
-        } else {
-            span(
+        spans.push(match (c.pushed, repo.upstream.is_some()) {
+            (true, _) => span(right_num("↑ 올림".into(), push_w), theme::plain()),
+            (false, true) => span(
                 right_num("로컬만".into(), push_w),
                 theme::state(RunState::Stale),
-            )
+            ),
+            (false, false) => span(right_num("—".into(), push_w), theme::muted()),
         });
         b.lines.push(Line::from(cut(spans, width)));
         out.push(b.finish(false));

@@ -385,7 +385,7 @@ fn draw_commits(f: &mut Frame, app: &mut App, body: Rect) {
             inner,
             &[
                 "이 프로젝트의 커밋 기록이 없습니다.",
-                "커밋 연결은 개발 단계 4에서 실데이터로 채워집니다.",
+                "git 저장소가 아니거나 아직 커밋이 없습니다.",
             ],
         );
         return;

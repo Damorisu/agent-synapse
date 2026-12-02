@@ -94,6 +94,7 @@ pub struct Run {
     pub rc: Option<i32>,
     pub archive: Option<String>,
     pub codex_session: Option<String>,
+    pub commits: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -245,12 +246,14 @@ pub struct Commit {
     pub added: u32,
     pub removed: u32,
     pub pushed: bool,
+    pub recorded: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Repo {
     pub project: String,
     pub branch: String,
+    pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
     pub dirty: u32,

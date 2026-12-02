@@ -2,7 +2,9 @@ use crate::fmt;
 use crate::journal::Journal;
 use crate::link::claude::{self, Claude};
 use crate::link::codex::{Codex, Session};
+use crate::link::git::Repos;
 use crate::model::{Actor, Data, Flow, Item, ItemKind, Job, Run, RunState};
+use crate::model::{Commit, Repo};
 use crate::text;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -145,6 +147,7 @@ pub struct Store {
     pids: Pids,
     codex: Codex,
     claude: Claude,
+    repos: Repos,
 }
 
 struct Bounds {
@@ -417,6 +420,7 @@ impl Store {
             pids: Pids::default(),
             codex,
             claude,
+            repos: Repos::default(),
         }
     }
 
@@ -443,11 +447,73 @@ impl Store {
                 .fold(f64::MAX, f64::min);
             out.push(self.job(j, &quotas, Bounds { since, until }, now));
         }
+        let repos = self.repos_for(&jobs, &out);
         out.sort_by_key(|j| std::cmp::Reverse(j.started));
-        Data {
-            jobs: out,
-            repos: Vec::new(),
+        Data { jobs: out, repos }
+    }
+
+    fn repos_for(&mut self, raw: &[JobB], jobs: &[Job]) -> Vec<Repo> {
+        let mut paths: Vec<(String, f64)> = Vec::new();
+        for j in raw {
+            match paths.iter_mut().find(|(p, _)| *p == j.project) {
+                Some(e) => e.1 = e.1.min(j.started),
+                None => paths.push((j.project.clone(), j.started)),
+            }
         }
+        let mut repos = Vec::new();
+        for (path, first) in paths {
+            let Some(info) = self.repos.get(&path) else {
+                continue;
+            };
+            let mut owners: Vec<(String, String, String)> = Vec::new();
+            for (raw_job, job) in raw.iter().zip(jobs) {
+                if raw_job.project != path {
+                    continue;
+                }
+                for r in &job.runs {
+                    for h in &r.commits {
+                        owners.push((
+                            h.clone(),
+                            job.id.clone(),
+                            format!("{}·{} › {}", r.agent.name(), r.role, job.name),
+                        ));
+                    }
+                }
+            }
+            let commits = info
+                .log
+                .iter()
+                .map(|e| {
+                    let owner = owners
+                        .iter()
+                        .find(|(h, _, _)| h.starts_with(&e.hash) || e.hash.starts_with(h.as_str()));
+                    Commit {
+                        hash: e.hash.clone(),
+                        subject: e.subject.clone(),
+                        at: e.at,
+                        job: owner.map(|o| o.1.clone()),
+                        by: owner.map(|o| o.2.clone()),
+                        added: e.added,
+                        removed: e.removed,
+                        pushed: info.pushed.contains(&e.hash),
+                        recorded: e.at as f64 >= first,
+                    }
+                })
+                .collect();
+            repos.push(Repo {
+                project: Path::new(&path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or(path.clone()),
+                branch: info.branch,
+                upstream: info.upstream,
+                ahead: info.ahead,
+                behind: info.behind,
+                dirty: info.dirty,
+                commits,
+            });
+        }
+        repos
     }
 
     fn state(&mut self, job: &JobB, r: &RunB, now: i64) -> RunState {
@@ -716,6 +782,7 @@ impl Store {
                 rc: r.rc,
                 archive: r.archive.clone(),
                 codex_session: sid,
+                commits: run_commits.clone().unwrap_or_default(),
             });
         }
         for (t, name, path) in &j.shots {
@@ -1348,5 +1415,87 @@ mod tests {
             ]
         );
         assert_eq!(job.thread.last().unwrap().body, "커밋했습니다.");
+    }
+
+    #[test]
+    fn commits_are_labelled_by_run_outside_job_or_before_records() {
+        let h = home("repo");
+        let repo = h.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        let p = repo.to_str().unwrap().to_string();
+        let git = |args: &[&str], when: i64| {
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(&p)
+                .args(args)
+                .env("GIT_AUTHOR_DATE", format!("@{when} +0000"))
+                .env("GIT_COMMITTER_DATE", format!("@{when} +0000"))
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"], 0);
+        git(&["config", "user.name", "t"], 0);
+        git(&["config", "user.email", "t@example.com"], 0);
+        git(
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "chore: before records",
+            ],
+            1_990,
+        );
+        let before = git(&["rev-parse", "HEAD"], 0);
+        git(
+            &["commit", "-q", "--allow-empty", "-m", "feat: by worker"],
+            2_100,
+        );
+        let after = git(&["rev-parse", "HEAD"], 0);
+        git(
+            &["commit", "-q", "--allow-empty", "-m", "fix: outside"],
+            2_500,
+        );
+        let e = |ts: f64, kind: &str, extra: &str| {
+            format!(
+                "{{\"v\":1,\"ts\":{ts},\"kind\":\"{kind}\",\"project\":\"{p}\",\"job\":\"J1\",\"claude_session\":null{extra}}}"
+            )
+        };
+        write(
+            &h,
+            &[
+                e(2_000.0, "job_open", ",\"job_name\":\"작업\""),
+                e(
+                    2_001.0,
+                    "run_start",
+                    &format!(
+                        ",\"run\":\"J1.git.1\",\"role\":\"git\",\"agent\":\"codex\",\"git\":{{\"head\":\"{before}\"}}"
+                    ),
+                ),
+                e(
+                    2_200.0,
+                    "exec_end",
+                    &format!(
+                        ",\"run\":\"J1.git.1\",\"role\":\"git\",\"rc\":0,\"out_bytes\":1,\"git\":{{\"head\":\"{after}\"}}"
+                    ),
+                ),
+            ],
+        );
+        let data = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")))
+            .refresh(3_000);
+        let r = &data.repos[0];
+        assert_eq!((r.branch.as_str(), r.upstream.as_deref()), ("main", None));
+        let label = |subject: &str| {
+            let c = r.commits.iter().find(|c| c.subject == subject).unwrap();
+            (c.by.clone(), c.recorded)
+        };
+        assert_eq!(
+            label("feat: by worker"),
+            (Some("codex·git › 작업".into()), true)
+        );
+        assert_eq!(label("fix: outside"), (None, true));
+        assert_eq!(label("chore: before records"), (None, false));
+        assert_eq!(data.jobs[0].runs[0].commits.len(), 1);
     }
 }
