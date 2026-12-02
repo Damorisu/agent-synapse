@@ -253,10 +253,13 @@ pub fn job_evidence(job: &Job) -> String {
     } else {
         format!("커밋 {} ({})", job.commits.len(), job.commits.join(" "))
     };
-    format!(
-        "{commits} · 명령 {} (실패 {}) · 사진 {}",
-        job.commands, job.failed_commands, job.shots
-    )
+    match job.commands {
+        Some(n) => format!(
+            "{commits} · 명령 {n} (실패 {}) · 사진 {}",
+            job.failed_commands, job.shots
+        ),
+        None => format!("{commits} · 사진 {}", job.shots),
+    }
 }
 
 pub fn preview_lines(app: &App, job: &Job, width: usize) -> Vec<Line<'static>> {
@@ -284,7 +287,10 @@ pub fn preview_lines(app: &App, job: &Job, width: usize) -> Vec<Line<'static>> {
     };
     let evidence = if job.active() {
         span(
-            format!("지금까지 명령 {} · 실행 중", job.commands),
+            match job.commands {
+                Some(n) => format!("지금까지 명령 {n} · 실행 중"),
+                None => "실행 중".to_string(),
+            },
             theme::plain(),
         )
     } else {
@@ -296,21 +302,23 @@ pub fn preview_lines(app: &App, job: &Job, width: usize) -> Vec<Line<'static>> {
             theme::plain(),
         )
     };
+    let unlinked = || span("claude 세션 연결 전", theme::muted());
     let check = match &job.flow.check {
         Some(t) if !t.contains("없음") => span(t.clone(), theme::plain()),
         Some(t) => span(t.clone(), theme::state(RunState::Stale)),
         None if job.active() => span("아직 끝나지 않음", theme::muted()),
+        None if !job.flow.linked => unlinked(),
         None => span("확인 기록 없음", theme::state(RunState::Stale)),
     };
     let rows = vec![
         vec![
             label("요청"),
             who("사용자".into()),
-            job.flow
-                .request
-                .clone()
-                .map(|t| span(t, theme::plain()))
-                .unwrap_or_else(missing),
+            match job.flow.request.clone() {
+                Some(t) => span(t, theme::plain()),
+                None if !job.flow.linked => unlinked(),
+                None => missing(),
+            },
         ],
         vec![
             label("지시"),
@@ -332,23 +340,7 @@ pub fn preview_lines(app: &App, job: &Job, width: usize) -> Vec<Line<'static>> {
 
 fn header_left(item: &Item) -> Vec<Span<'static>> {
     let dot = span("● ", Style::new().fg(theme::actor(item.from)));
-    let role = item
-        .role
-        .clone()
-        .map(|r| format!(" · {r}"))
-        .unwrap_or_default();
-    let to = item
-        .to
-        .map(|t| format!(" → {}", t.name()))
-        .unwrap_or_default();
-    let text = match item.kind {
-        ItemKind::Work => format!("{}{role} 작업", item.from.name()),
-        ItemKind::Shot => format!("▣ {}", item.body),
-        ItemKind::Check => "claude 확인".to_string(),
-        ItemKind::Orch => "orch".to_string(),
-        _ => format!("{}{to}{role}", item.from.name()),
-    };
-    vec![dot, span(text, theme::bold())]
+    vec![dot, span(item.title(), theme::bold())]
 }
 
 fn header_right(app: &App, item: &Item) -> Vec<Span<'static>> {

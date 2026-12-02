@@ -127,6 +127,7 @@ fn run(
     tokens: Option<u64>,
 ) -> Run {
     Run {
+        id: format!("{started}.{role}.1"),
         role: role.into(),
         agent,
         state,
@@ -135,12 +136,19 @@ fn run(
         tokens,
         last_step: None,
         overlap: false,
+        rc: secs.map(|_| match state {
+            RunState::Failed(rc) => rc,
+            _ => 0,
+        }),
+        archive: None,
+        codex_session: None,
     }
 }
 
 fn flow(thread: &[Item]) -> Flow {
     let find = |k: ItemKind| thread.iter().find(|i| i.kind == k);
     Flow {
+        linked: true,
         request: find(ItemKind::Request).map(|i| text::one_line(&i.body)),
         instruction: find(ItemKind::Instruction).map(|i| text::one_line(&i.body)),
         result: find(ItemKind::Result).map(|i| text::first_line(&i.body)),
@@ -184,8 +192,10 @@ fn job(
         runs,
         commits: Vec::new(),
         shots,
-        commands,
+        commands: Some(commands),
         failed_commands,
+        closed: ended,
+        claude_session: Some("4b1d9e2c-demo".into()),
         flow: flow(&thread),
         thread,
     }

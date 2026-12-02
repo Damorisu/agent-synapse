@@ -1,6 +1,9 @@
 mod demo;
 mod fmt;
+mod journal;
 mod model;
+mod show;
+mod store;
 mod text;
 mod tui;
 
@@ -11,6 +14,7 @@ synapse — see how coding agents hand work to each other
 
 USAGE
   synapse [options]
+  synapse show [--demo] [JOB|RUN|NAME|last]   print a job's thread as Markdown (default last)
 
 OPTIONS
       --demo             use synthetic data only
@@ -23,8 +27,13 @@ OPTIONS
       --view <VIEW>      jobs, thread or commits (default jobs)
       --job <ID|NAME>    job to select or open
       --theme <THEME>    SVG colours: light (default) or dark
+      --json             print all jobs as JSON and exit
   -h, --help             show this help
   -V, --version          show version
+
+RECORDS
+  orch writes $AGENT_SYNAPSE_HOME/journal/*.jsonl and archive/ (default ~/.agent-synapse).
+  synapse only reads them. AGENT_SYNAPSE=0 turns recording off in orch.
 
 KEYS
   ↑/↓ j/k move · Space/b page · g/G ends · Enter open/expand · Esc back
@@ -71,10 +80,34 @@ fn main() {
         here: None,
     };
     let mut once = false;
+    let mut json = false;
     let mut screenshot = None;
     let mut size = None;
     let mut theme = tui::Theme::Light;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "show") {
+        args.next();
+        let mut demo = false;
+        let mut key = None;
+        for a in args {
+            match a.as_str() {
+                "--demo" => demo = true,
+                _ if key.is_none() && !a.starts_with("--") => key = Some(a),
+                _ => die(&format!("unexpected argument '{a}'")),
+            }
+        }
+        let key = key.unwrap_or_else(|| "last".into());
+        let now = chrono::Local::now().timestamp();
+        let data = store::Source::open(demo).snapshot(now);
+        let job = show::pick(&data, &key).unwrap_or_else(|| {
+            die(&format!(
+                "no job '{key}' (records: {})",
+                store::home().display()
+            ))
+        });
+        print!("{}", show::markdown(job, now));
+        return;
+    }
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" => {
@@ -90,6 +123,7 @@ fn main() {
             "--follow" => opts.follow = true,
             "--no-mouse" => opts.mouse = false,
             "--once" => once = true,
+            "--json" => json = true,
             "--screenshot" => screenshot = Some(value(&mut args, "--screenshot")),
             "--size" => {
                 size = Some(
@@ -120,6 +154,14 @@ fn main() {
         die("--size needs --once or --screenshot");
     }
     let now = chrono::Local::now().timestamp();
+    if json {
+        let data = store::Source::open(opts.demo).snapshot(now);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&show::json(&data, now)).unwrap_or_default()
+        );
+        return;
+    }
     if once || screenshot.is_some() {
         let (w, h) = size.unwrap_or_else(env_size);
         if let Some(path) = screenshot {

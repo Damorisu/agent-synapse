@@ -49,6 +49,7 @@ impl RunState {
             RunState::Running => "실행 중".into(),
             RunState::Done => "✓".into(),
             RunState::Empty => "! 결과 없음".into(),
+            RunState::Failed(rc) if rc < 0 => "✗ 실패".into(),
             RunState::Failed(rc) => format!("✗ rc {rc}"),
             RunState::Stopped => "■ 중단".into(),
             RunState::Stale => "? 응답 없음".into(),
@@ -81,6 +82,7 @@ impl RunState {
 
 #[derive(Clone, Debug)]
 pub struct Run {
+    pub id: String,
     pub role: String,
     pub agent: Actor,
     pub state: RunState,
@@ -89,6 +91,9 @@ pub struct Run {
     pub tokens: Option<u64>,
     pub last_step: Option<String>,
     pub overlap: bool,
+    pub rc: Option<i32>,
+    pub archive: Option<String>,
+    pub codex_session: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,6 +134,25 @@ pub struct Item {
 }
 
 impl Item {
+    pub fn title(&self) -> String {
+        let role = self
+            .role
+            .as_ref()
+            .map(|r| format!(" · {r}"))
+            .unwrap_or_default();
+        let to = self
+            .to
+            .map(|t| format!(" → {}", t.name()))
+            .unwrap_or_default();
+        match self.kind {
+            ItemKind::Work => format!("{}{role} 작업", self.from.name()),
+            ItemKind::Shot => format!("▣ {}", self.body),
+            ItemKind::Check => "claude 확인".to_string(),
+            ItemKind::Orch => "orch".to_string(),
+            _ => format!("{}{to}{role}", self.from.name()),
+        }
+    }
+
     pub fn key(&self) -> bool {
         self.failed
             || matches!(
@@ -140,6 +164,7 @@ impl Item {
 
 #[derive(Clone, Debug, Default)]
 pub struct Flow {
+    pub linked: bool,
     pub request: Option<String>,
     pub instruction: Option<String>,
     pub result: Option<String>,
@@ -159,8 +184,10 @@ pub struct Job {
     pub runs: Vec<Run>,
     pub commits: Vec<String>,
     pub shots: usize,
-    pub commands: usize,
+    pub commands: Option<usize>,
     pub failed_commands: usize,
+    pub closed: Option<i64>,
+    pub claude_session: Option<String>,
     pub flow: Flow,
     pub thread: Vec<Item>,
 }

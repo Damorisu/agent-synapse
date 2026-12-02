@@ -178,7 +178,11 @@ fn draw_jobs(f: &mut Frame, app: &mut App, body: Rect) {
         ));
     }
     right.push(Span::styled(
-        format!(" · {} ", fmt::hm(app.now)),
+        format!(
+            "{}{} ",
+            if right.is_empty() { " " } else { " · " },
+            fmt::hm(app.now)
+        ),
         theme::muted(),
     ));
     let mut filters = Vec::new();
@@ -223,9 +227,9 @@ fn draw_jobs(f: &mut Frame, app: &mut App, body: Rect) {
                 f,
                 inner,
                 &[
-                    "아직 기록이 없습니다.",
-                    "orch 기록 훅은 개발 단계 1에서 들어갑니다.",
-                    "지금은 synapse --demo 로 화면을 미리 볼 수 있습니다.",
+                    "아직 기록된 작업이 없습니다.",
+                    "orch run으로 워커를 띄우면 여기에 나타납니다 (기록: ~/.agent-synapse).",
+                    "화면 미리 보기: synapse --demo",
                 ],
             );
         } else {

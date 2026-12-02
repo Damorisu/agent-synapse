@@ -4,8 +4,8 @@ mod screenshot;
 mod scroll;
 mod theme;
 
-use crate::demo;
 use crate::model::{Actor, Data, Job, RunState};
+use crate::store::Source;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -83,20 +83,13 @@ pub struct App {
     pub seen: HashSet<String>,
     pub flash: Option<(String, Instant)>,
     pub quit: bool,
-    pub demo: bool,
+    pub source: Source,
     pub size: (u16, u16),
 }
 
-pub fn load(demo: bool, now: i64) -> Data {
-    if demo {
-        demo::data(now)
-    } else {
-        Data::default()
-    }
-}
-
 impl App {
-    pub fn new(opts: &Opts, data: Data, now: i64, size: (u16, u16)) -> Self {
+    pub fn new(opts: &Opts, mut source: Source, now: i64, size: (u16, u16)) -> Self {
+        let data = source.snapshot(now);
         let seen = data.jobs.iter().map(|j| j.id.clone()).collect();
         App {
             data,
@@ -118,7 +111,7 @@ impl App {
             seen,
             flash: None,
             quit: false,
-            demo: opts.demo,
+            source,
             size,
         }
     }
@@ -289,7 +282,7 @@ impl App {
     pub fn reload(&mut self, now: i64) {
         let open_len = self.open_job().map(|j| j.thread.len());
         self.now = now;
-        self.data = load(self.demo, now);
+        self.data = self.source.snapshot(now);
         if let (Some(before), Some(after)) = (open_len, self.open_job().map(|j| j.thread.len()))
             && after > before
             && self.view == View::Thread
@@ -414,7 +407,7 @@ impl App {
 }
 
 fn initial_app(opts: &Opts, now: i64, width: u16, height: u16) -> Result<App, String> {
-    let mut app = App::new(opts, load(opts.demo, now), now, (width, height));
+    let mut app = App::new(opts, Source::open(opts.demo), now, (width, height));
     match opts.view {
         View::Thread => {
             let id = match &opts.job {
@@ -494,7 +487,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     while !app.quit {
         app.now = chrono::Local::now().timestamp();
         app.tick = (started.elapsed().as_millis() / 100) as usize;
-        if last_reload.elapsed() >= Duration::from_secs(1) && !app.demo {
+        if last_reload.elapsed() >= Duration::from_secs(1) && matches!(app.source, Source::Live(_))
+        {
             app.reload(app.now);
             last_reload = Instant::now();
         }
@@ -558,7 +552,7 @@ mod tests {
 
     #[test]
     fn layout_lines_fit_the_text_width() {
-        let mut app = App::new(&opts(View::Jobs), demo::data(NOW), NOW, (93, 37));
+        let mut app = App::new(&opts(View::Jobs), Source::Demo, NOW, (93, 37));
         for width in [56, 76, 89, 216] {
             for job in app.data.jobs.clone() {
                 app.open = Some(job.id.clone());
@@ -611,7 +605,7 @@ mod tests {
 
     #[test]
     fn filters_hide_jobs_and_say_how_many() {
-        let mut app = App::new(&opts(View::Jobs), demo::data(NOW), NOW, (93, 37));
+        let mut app = App::new(&opts(View::Jobs), Source::Demo, NOW, (93, 37));
         app.status = StatusFilter::Failed;
         let shown = layout::ordered_jobs(&app).len();
         assert!(shown >= 2);
@@ -620,7 +614,7 @@ mod tests {
 
     #[test]
     fn expanding_an_item_keeps_its_header_row_and_esc_returns_to_the_list() {
-        let mut app = App::new(&opts(View::Jobs), demo::data(NOW), NOW, (93, 37));
+        let mut app = App::new(&opts(View::Jobs), Source::Demo, NOW, (93, 37));
         let id = app.find_job("UI 정리").unwrap();
         app.open_thread(&id);
         let press = |app: &mut App, c: KeyCode| app.key(KeyEvent::new(c, KeyModifiers::NONE));
