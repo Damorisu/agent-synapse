@@ -18,6 +18,8 @@ fn item(kind: ItemKind, from: Actor, to: Option<Actor>, at: i64, tag: &str, body
         steps: Vec::new(),
         evidence: None,
         failed: false,
+        source: None,
+        log: None,
     }
 }
 
@@ -201,6 +203,7 @@ fn job(
         ended,
         stage: Some(1),
         partial: false,
+        imported: false,
         runs,
         commits: Vec::new(),
         shots,

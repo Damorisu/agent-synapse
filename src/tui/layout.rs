@@ -184,10 +184,10 @@ fn job_row(app: &App, job: &Job, width: usize) -> Line<'static> {
         ));
     }
     let title = format!("{} › {}", job.project, job.name);
-    let title = if job.partial {
-        format!("{title} (기록 일부)")
-    } else {
-        title
+    let title = match (job.partial, job.imported) {
+        (true, _) => format!("{title} (기록 일부)"),
+        (_, true) => format!("~ {title} (가져옴)"),
+        _ => title,
     };
     spans.push(span(text::pad(&title, c.title), theme::bold()));
     if c.runs > 0 {
@@ -652,19 +652,23 @@ pub fn commit_blocks(app: &App, width: usize) -> Vec<Block> {
 }
 
 pub fn help_blocks(width: usize) -> Vec<Block> {
-    let rows: [(&str, &str); 22] = [
+    let rows: [(&str, &str); 29] = [
         ("", "전체"),
         ("q · Ctrl-C", "종료"),
-        ("Esc · ←", "뒤로"),
+        ("Esc · ←", "뒤로 (작업 목록에서는 찾기 해제)"),
         ("Tab · Shift-Tab", "작업 ↔ 커밋"),
+        (
+            "/",
+            "찾기: 작업명·지시·결과·대화·명령에서 찾는다 (Enter 적용, Esc 취소)",
+        ),
         ("p", "프로젝트 필터: 전체 → 현재 폴더 → 프로젝트들"),
         ("F", "자동 따라가기: 새 작업이 시작되면 그 스레드를 연다"),
         ("r", "다시 읽기"),
         ("?", "도움말 닫기"),
         ("", "작업 목록"),
         ("a · s", "에이전트 · 상태 필터"),
-        ("Enter", "스레드 열기"),
-        ("", "이동 (목록·스레드·커밋)"),
+        ("Enter", "스레드 열기 (찾기 중이면 처음 맞는 항목으로)"),
+        ("", "이동 (목록·스레드·커밋·로그)"),
         ("j k · ↓ ↑", "다음·이전 항목 (긴 항목은 줄 단위)"),
         ("Space · b", "다음·이전 쪽"),
         ("Ctrl-d · Ctrl-u", "반 쪽"),
@@ -675,6 +679,12 @@ pub fn help_blocks(width: usize) -> Vec<Block> {
         ("{ · }", "이전·다음 실행의 지시"),
         ("Enter", "펼치기·접기 (머리 줄은 제자리)"),
         ("v", "원문 보기 (Markdown을 바꾸지 않음)"),
+        ("o · y", "선택 항목의 원본 열기 · 경로 복사"),
+        ("Y", "스레드 전체를 Markdown으로 복사"),
+        ("l", "워커 로그 보기"),
+        ("", "로그"),
+        ("F · o · y", "끝 따라가기 · 원본 열기 · 경로 복사"),
+        ("Esc · l", "스레드로 돌아가기"),
     ];
     rows.iter()
         .map(|(k, v)| {
@@ -696,6 +706,26 @@ pub fn help_blocks(width: usize) -> Vec<Block> {
         .collect()
 }
 
+pub fn log_blocks(app: &App, width: usize) -> Vec<Block> {
+    let Some(log) = &app.log else {
+        return Vec::new();
+    };
+    let digits = log.lines.len().to_string().len().max(3);
+    log.lines
+        .iter()
+        .enumerate()
+        .map(|(n, l)| {
+            let mut b = Block::new(Color::Reset);
+            let num = span(format!("{:>digits$} ", n + 1), theme::muted());
+            b.lines.push(Line::from(cut(
+                vec![num, span(l.replace('\t', "    "), theme::plain())],
+                width,
+            )));
+            b.finish(false)
+        })
+        .collect()
+}
+
 pub fn blocks_for(app: &App, view: View, width: usize) -> Vec<Block> {
     match view {
         View::Jobs => job_blocks(app, width),
@@ -705,5 +735,6 @@ pub fn blocks_for(app: &App, view: View, width: usize) -> Vec<Block> {
             .unwrap_or_default(),
         View::Commits => commit_blocks(app, width),
         View::Help => help_blocks(width),
+        View::Log => log_blocks(app, width),
     }
 }

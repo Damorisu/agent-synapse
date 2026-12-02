@@ -197,6 +197,10 @@ impl Claude {
         Some(hit)
     }
 
+    pub fn path(&mut self, sid: &str) -> Option<PathBuf> {
+        self.locate(sid)
+    }
+
     pub fn home_slug(&mut self, sid: &str) -> Option<String> {
         let path = self.locate(sid)?;
         Some(path.parent()?.file_name()?.to_string_lossy().into_owned())

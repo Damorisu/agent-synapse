@@ -414,6 +414,59 @@ impl Codex {
         Some(hit)
     }
 
+    pub fn path(&mut self, sid: &str, started: i64) -> Option<PathBuf> {
+        self.locate(sid, started)
+    }
+
+    pub fn prefetch(&mut self, wanted: &[(String, i64)]) {
+        use std::os::unix::fs::MetadataExt;
+        let located: Vec<PathBuf> = wanted
+            .iter()
+            .filter_map(|(sid, started)| self.locate(sid, *started))
+            .collect();
+        let stale: Vec<PathBuf> = located
+            .into_iter()
+            .filter(|p| {
+                let Ok(m) = std::fs::metadata(p) else {
+                    return false;
+                };
+                self.cache.get(p).is_none_or(|(len, mtime, nanos, _)| {
+                    (*len, *mtime, *nanos) != (m.len(), m.mtime(), m.mtime_nsec())
+                })
+            })
+            .collect();
+        if stale.len() < 4 {
+            return;
+        }
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .min(8);
+        let chunk = stale.len().div_ceil(workers);
+        let parsed: Vec<(PathBuf, u64, i64, i64, Session)> = std::thread::scope(|s| {
+            let handles: Vec<_> = stale
+                .chunks(chunk)
+                .map(|part| {
+                    s.spawn(move || {
+                        part.iter()
+                            .filter_map(|p| {
+                                let m = std::fs::metadata(p).ok()?;
+                                let session = parse(&read(p)?);
+                                Some((p.clone(), m.len(), m.mtime(), m.mtime_nsec(), session))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        for (p, len, mtime, nanos, session) in parsed {
+            self.cache.insert(p, (len, mtime, nanos, session));
+        }
+    }
+
     pub fn session(&mut self, sid: &str, started: i64) -> Option<Session> {
         use std::os::unix::fs::MetadataExt;
         let path = self.locate(sid, started)?;

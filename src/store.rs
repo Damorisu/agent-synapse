@@ -45,6 +45,13 @@ impl Source {
             Source::Live(store) => store.refresh(now),
         }
     }
+
+    pub fn repo(&mut self, name: &str) -> Option<Repo> {
+        match self {
+            Source::Demo => None,
+            Source::Live(store) => store.repo(name),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +155,14 @@ pub struct Store {
     codex: Codex,
     claude: Claude,
     repos: Repos,
+    projects: Vec<Project>,
+}
+
+struct Project {
+    name: String,
+    path: String,
+    first: f64,
+    owners: Vec<(String, String, String)>,
 }
 
 struct Bounds {
@@ -252,6 +267,7 @@ struct JobB {
     errors: Vec<(f64, String)>,
     closed: Option<(f64, bool)>,
     partial: bool,
+    imported: bool,
 }
 
 struct Quota {
@@ -293,6 +309,9 @@ fn build(events: &[&Value]) -> (Vec<JobB>, Vec<Quota>) {
             }
         };
         let job = &mut jobs[at];
+        if e.get("source").and_then(Value::as_str) == Some("import") {
+            job.imported = true;
+        }
         let run_id = s(e, "run");
         let role = s(e, "role").unwrap_or_default();
         let find = |job: &mut JobB| -> Option<usize> {
@@ -421,6 +440,7 @@ impl Store {
             codex,
             claude,
             repos: Repos::default(),
+            projects: Vec::new(),
         }
     }
 
@@ -428,6 +448,12 @@ impl Store {
         self.journal.poll();
         let events = self.journal.events();
         let (jobs, quotas) = build(&events);
+        let wanted: Vec<(String, i64)> = jobs
+            .iter()
+            .flat_map(|j| j.runs.iter())
+            .filter_map(|r| Some((r.codex_session.clone()?, r.started as i64)))
+            .collect();
+        self.codex.prefetch(&wanted);
         let mut out = Vec::with_capacity(jobs.len());
         for j in &jobs {
             let since = jobs
@@ -447,73 +473,77 @@ impl Store {
                 .fold(f64::MAX, f64::min);
             out.push(self.job(j, &quotas, Bounds { since, until }, now));
         }
-        let repos = self.repos_for(&jobs, &out);
+        self.index_projects(&jobs, &out);
         out.sort_by_key(|j| std::cmp::Reverse(j.started));
-        Data { jobs: out, repos }
+        Data {
+            jobs: out,
+            repos: Vec::new(),
+        }
     }
 
-    fn repos_for(&mut self, raw: &[JobB], jobs: &[Job]) -> Vec<Repo> {
-        let mut paths: Vec<(String, f64)> = Vec::new();
-        for j in raw {
-            match paths.iter_mut().find(|(p, _)| *p == j.project) {
-                Some(e) => e.1 = e.1.min(j.started),
-                None => paths.push((j.project.clone(), j.started)),
-            }
-        }
-        let mut repos = Vec::new();
-        for (path, first) in paths {
-            let Some(info) = self.repos.get(&path) else {
-                continue;
+    fn index_projects(&mut self, raw: &[JobB], jobs: &[Job]) {
+        let mut projects: Vec<Project> = Vec::new();
+        for (raw_job, job) in raw.iter().zip(jobs) {
+            let at = match projects.iter().position(|p| p.path == raw_job.project) {
+                Some(i) => i,
+                None => {
+                    projects.push(Project {
+                        name: job.project.clone(),
+                        path: raw_job.project.clone(),
+                        first: raw_job.started,
+                        owners: Vec::new(),
+                    });
+                    projects.len() - 1
+                }
             };
-            let mut owners: Vec<(String, String, String)> = Vec::new();
-            for (raw_job, job) in raw.iter().zip(jobs) {
-                if raw_job.project != path {
-                    continue;
-                }
-                for r in &job.runs {
-                    for h in &r.commits {
-                        owners.push((
-                            h.clone(),
-                            job.id.clone(),
-                            format!("{}·{} › {}", r.agent.name(), r.role, job.name),
-                        ));
-                    }
+            let p = &mut projects[at];
+            p.first = p.first.min(raw_job.started);
+            for r in &job.runs {
+                for h in &r.commits {
+                    p.owners.push((
+                        h.clone(),
+                        job.id.clone(),
+                        format!("{}·{} › {}", r.agent.name(), r.role, job.name),
+                    ));
                 }
             }
-            let commits = info
-                .log
-                .iter()
-                .map(|e| {
-                    let owner = owners
-                        .iter()
-                        .find(|(h, _, _)| h.starts_with(&e.hash) || e.hash.starts_with(h.as_str()));
-                    Commit {
-                        hash: e.hash.clone(),
-                        subject: e.subject.clone(),
-                        at: e.at,
-                        job: owner.map(|o| o.1.clone()),
-                        by: owner.map(|o| o.2.clone()),
-                        added: e.added,
-                        removed: e.removed,
-                        pushed: info.pushed.contains(&e.hash),
-                        recorded: e.at as f64 >= first,
-                    }
-                })
-                .collect();
-            repos.push(Repo {
-                project: Path::new(&path)
-                    .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
-                    .unwrap_or(path.clone()),
-                branch: info.branch,
-                upstream: info.upstream,
-                ahead: info.ahead,
-                behind: info.behind,
-                dirty: info.dirty,
-                commits,
-            });
         }
-        repos
+        self.projects = projects;
+    }
+
+    pub fn repo(&mut self, name: &str) -> Option<Repo> {
+        let p = self.projects.iter().find(|p| p.name == name)?;
+        let (path, first, owners) = (p.path.clone(), p.first, p.owners.clone());
+        let info = self.repos.get(&path)?;
+        let commits = info
+            .log
+            .iter()
+            .map(|e| {
+                let owner = owners
+                    .iter()
+                    .find(|(h, _, _)| h.starts_with(&e.hash) || e.hash.starts_with(h.as_str()));
+                Commit {
+                    hash: e.hash.clone(),
+                    subject: e.subject.clone(),
+                    at: e.at,
+                    job: owner.map(|o| o.1.clone()),
+                    by: owner.map(|o| o.2.clone()),
+                    added: e.added,
+                    removed: e.removed,
+                    pushed: info.pushed.contains(&e.hash),
+                    recorded: e.at as f64 >= first,
+                }
+            })
+            .collect();
+        Some(Repo {
+            project: name.to_string(),
+            branch: info.branch,
+            upstream: info.upstream,
+            ahead: info.ahead,
+            behind: info.behind,
+            dirty: info.dirty,
+            commits,
+        })
     }
 
     fn state(&mut self, job: &JobB, r: &RunB, now: i64) -> RunState {
@@ -554,6 +584,11 @@ impl Store {
         )
     }
 
+    fn archived_path(&self, r: &RunB, suffix: &str) -> Option<String> {
+        let p = Path::new(r.archive.as_ref()?).join(format!("{}.{suffix}", r.key()));
+        p.exists().then(|| p.display().to_string())
+    }
+
     fn archived(&mut self, r: &RunB, suffix: &str) -> Option<String> {
         let dir = r.archive.as_ref()?;
         self.files
@@ -585,6 +620,8 @@ impl Store {
             steps: Vec::new(),
             evidence: None,
             failed: false,
+            source: None,
+            log: None,
         });
         let mut last_result = None;
         let mut commands: Option<usize> = None;
@@ -612,11 +649,24 @@ impl Store {
                 steps: Vec::new(),
                 evidence: None,
                 failed: false,
+                source: self.archived_path(r, "in.md"),
+                log: None,
             });
             let log = if state.active() {
                 self.live_log(j, r)
             } else {
                 self.archived(r, "log")
+            };
+            let log_path = if state.active() {
+                Some(
+                    Path::new(&j.project)
+                        .join(".runs")
+                        .join(format!("{}.log", r.role))
+                        .display()
+                        .to_string(),
+                )
+            } else {
+                self.archived_path(r, "log")
             };
             let sid = r
                 .codex_session
@@ -700,6 +750,13 @@ impl Store {
                     .as_ref()
                     .map(|s| s.steps.clone())
                     .unwrap_or_default(),
+                source: sid
+                    .as_deref()
+                    .filter(|_| agent == Actor::Codex)
+                    .and_then(|id| self.codex.path(id, r.started as i64))
+                    .map(|p| p.display().to_string())
+                    .or_else(|| log_path.clone()),
+                log: log_path.clone(),
                 evidence: None,
                 failed: state.failed(),
             });
@@ -757,6 +814,8 @@ impl Store {
                     steps: Vec::new(),
                     evidence: Some(evidence),
                     failed: state.failed(),
+                    source: self.archived_path(r, "out.md"),
+                    log: None,
                 });
             }
             runs.push(Run {
@@ -790,13 +849,9 @@ impl Store {
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_else(|| name.clone());
-            thread.push(item_simple(
-                ItemKind::Shot,
-                Actor::Orch,
-                *t as i64,
-                "사진",
-                &file,
-            ));
+            let mut it = item_simple(ItemKind::Shot, Actor::Orch, *t as i64, "사진", &file);
+            it.source = Some(path.clone());
+            thread.push(it);
         }
         for (t, msg) in &j.errors {
             let mut it = item_simple(
@@ -937,6 +992,20 @@ impl Store {
             }
         }
         thread.extend(note);
+        if let Some(path) = j
+            .claude_session
+            .as_deref()
+            .and_then(|sid| self.claude.path(sid))
+        {
+            for it in thread.iter_mut().filter(|i| {
+                matches!(
+                    i.kind,
+                    ItemKind::Request | ItemKind::Note | ItemKind::Check | ItemKind::Report
+                ) && i.source.is_none()
+            }) {
+                it.source = Some(path.display().to_string());
+            }
+        }
         thread.sort_by_key(|i| i.at);
         let ended = if active {
             None
@@ -961,6 +1030,7 @@ impl Store {
             ended,
             stage: quota.and_then(|q| stage_of(&q.text)),
             partial: j.partial,
+            imported: j.imported,
             runs,
             commits,
             shots,
@@ -995,6 +1065,8 @@ fn item_simple(kind: ItemKind, from: Actor, at: i64, tag: &str, body: &str) -> I
         steps: Vec::new(),
         evidence: None,
         failed: false,
+        source: None,
+        log: None,
     }
 }
 
@@ -1482,9 +1554,11 @@ mod tests {
                 ),
             ],
         );
-        let data = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")))
-            .refresh(3_000);
-        let r = &data.repos[0];
+        let mut store = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")));
+        let data = store.refresh(3_000);
+        assert!(data.repos.is_empty());
+        let repo = store.repo("proj").unwrap();
+        let r = &repo;
         assert_eq!((r.branch.as_str(), r.upstream.as_deref()), ("main", None));
         let label = |subject: &str| {
             let c = r.commits.iter().find(|c| c.subject == subject).unwrap();

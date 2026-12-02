@@ -142,6 +142,8 @@ pub struct Item {
     pub steps: Vec<Step>,
     pub evidence: Option<String>,
     pub failed: bool,
+    pub source: Option<String>,
+    pub log: Option<String>,
 }
 
 impl Item {
@@ -192,6 +194,7 @@ pub struct Job {
     pub ended: Option<i64>,
     pub stage: Option<u8>,
     pub partial: bool,
+    pub imported: bool,
     pub runs: Vec<Run>,
     pub commits: Vec<String>,
     pub shots: usize,

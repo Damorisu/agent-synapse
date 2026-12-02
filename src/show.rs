@@ -53,6 +53,9 @@ pub fn markdown(job: &Job, now: i64) -> String {
         if let Some(meta) = &item.meta {
             let _ = writeln!(s, "\n_{meta}_");
         }
+        if let Some(src) = &item.source {
+            let _ = writeln!(s, "\n원본: `{src}`");
+        }
         if item.kind != ItemKind::Shot && !item.body.trim().is_empty() {
             let body: Vec<String> = item
                 .body

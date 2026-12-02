@@ -195,6 +195,9 @@ fn draw_jobs(f: &mut Frame, app: &mut App, body: Rect) {
     if app.status != super::StatusFilter::All {
         filters.push(app.status.label().to_string());
     }
+    if let Some(q) = &app.search {
+        filters.push(format!("찾기 \"{q}\""));
+    }
     let mut br = String::new();
     if !filters.is_empty() {
         br = format!("필터 {} · {}개 숨김", filters.join(" · "), app.hidden());
@@ -408,14 +411,51 @@ fn draw_help(f: &mut Frame, app: &mut App, body: Rect) {
     render_blocks(f, inner, body.right() - 1, &blocks, &mut scroll, false);
 }
 
+fn draw_log(f: &mut Frame, app: &mut App, body: Rect) {
+    let (width, _) = app.geometry(View::Log);
+    let blocks = layout::log_blocks(app, width);
+    let Some(log) = app.log.as_mut() else {
+        app.view = View::Thread;
+        return;
+    };
+    let n = log.lines.len();
+    let right = if log.follow {
+        format!("{n}줄 · 따라가는 중")
+    } else {
+        format!("{n}줄")
+    };
+    let inner = panel(
+        f,
+        body,
+        (
+            title(log.title.clone(), theme::bold()),
+            title(right, theme::muted()),
+        ),
+        (
+            title(log.path.clone(), theme::muted()),
+            position(&log.scroll, n),
+        ),
+    );
+    if blocks.is_empty() {
+        empty(f, inner, &["로그가 비어 있습니다."]);
+        return;
+    }
+    let mut scroll = std::mem::take(&mut log.scroll);
+    render_blocks(f, inner, body.right() - 1, &blocks, &mut scroll, false);
+    if let Some(log) = app.log.as_mut() {
+        log.scroll = scroll;
+    }
+}
+
 fn footer_text(app: &App) -> &'static str {
     match app.view {
         View::Jobs => {
-            "↑↓ 선택 · Enter 스레드 · Tab 커밋 · p 프로젝트 · a 에이전트 · s 상태 · ? 도움 · q 종료"
+            "↑↓ 선택 · Enter 스레드 · / 찾기 · Tab 커밋 · p 프로젝트 · a·s 필터 · ? 도움 · q 종료"
         }
         View::Thread => {
-            "j/k 항목 · Space 쪽 · n 주요 · Enter 펼침 · v 원문 · Esc 목록 · ? 도움 · q 종료"
+            "j/k 항목 · Space 쪽 · n 주요 · Enter 펼침 · o 원본 · y 경로 · l 로그 · Esc 목록 · ? 도움"
         }
+        View::Log => "j/k 줄 · Space 쪽 · g/G 처음·끝 · F 따라가기 · o 열기 · y 경로 · Esc 스레드",
         View::Commits => "↑↓ 선택 · Enter 그 작업 스레드 · Tab 작업 · p 프로젝트 · ? 도움 · q 종료",
         View::Help => "아무 키나 누르면 닫힘 · q 종료",
     }
@@ -443,10 +483,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         View::Thread => draw_thread(f, app, body),
         View::Commits => draw_commits(f, app, body),
         View::Help => draw_help(f, app, body),
+        View::Log => draw_log(f, app, body),
     }
-    let (msg, style) = match app.flash_text() {
-        Some(m) => (m.to_string(), theme::bold()),
-        None => (footer_text(app).to_string(), theme::plain()),
+    let (msg, style) = match (&app.typing, app.flash_text()) {
+        (Some(t), _) => (format!("찾기: {t}▏  Enter 적용 · Esc 취소"), theme::bold()),
+        (None, Some(m)) => (m.to_string(), theme::bold()),
+        (None, None) => (footer_text(app).to_string(), theme::plain()),
     };
     let msg = text::truncate(&msg, area.width as usize);
     f.buffer_mut().set_string(footer.x, footer.y, msg, style);
