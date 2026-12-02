@@ -403,7 +403,7 @@ j/k 항목 · Space 쪽 · n 주요 · Enter 펼침 · v 원문 · Esc 목록 ·
 | `synapse --screenshot <F.svg> [--theme light\|dark]` | 한 화면을 SVG로 저장. 기본 크기 93×37, 기본 테마는 실측 밝은 테마(배경 `#e8e2d2`, 글자 `#121212`) |
 | `synapse --json` | 작업·실행 스냅샷 JSON |
 | `synapse --demo` | 합성 데이터만 사용 |
-| `synapse show [<작업ID>\|<실행ID>\|last]` | 스레드를 Markdown으로 출력 (`less`, 에이전트 확인용) |
+| `synapse show [--demo] [<작업ID>\|<실행ID>\|<작업명>\|last]` | 스레드를 Markdown으로 출력 (`less`, 에이전트 확인용). 기본 `last` |
 | `synapse import [--dry-run]` | 과거 codex exec 세션과 프로젝트에 남은 실패 `.runs/`를 가져온다 |
 | `synapse prune --older-than <N>d [--shots-only] [--dry-run]` | 오래된 archive 정리 |
 | `synapse doctor` | orch 훅 설치, 저장 폴더 권한, 연결 가능한 로그 위치 점검 |
@@ -422,13 +422,13 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `src/main.rs` | 인자 처리, 하위 명령 |
 | `src/model.rs` | `Event`, `Job`, `Run`, `RunState`, `Item`(스레드 항목), `Actor` |
 | `src/journal.rs` | JSONL 증분 읽기 (offset·inode·크기, 보류 줄) |
-| `src/store.rs` | 이벤트 → 작업·실행 상태 기계, 실행 중 판정, 필터 |
-| `src/archive.rs` | archive 경로, 본문·로그 읽기, prune |
+| `src/store.rs` | 이벤트 → 작업·실행 상태 기계, 실행 중 판정, 스레드 조립. archive·실행 중 로그 읽기(크기·수정 시각 캐시, 256KB 꼬리), 실행 전후 `head` 사이 커밋(`git log`, 캐시), pid 확인(10초 캐시). `Source`(데모/실데이터) |
+| `src/show.rs` | `synapse show`의 Markdown, `--json` 스냅샷 |
+| `src/archive.rs` | prune (단계 5) |
 | `src/link/codex.rs` | rollout(`.zst` 포함) → 항목·토큰, 실시간 따라 읽기 |
 | `src/link/claude.rs` | 지휘 세션 → 사용자 요청·claude 판단·보고 |
 | `src/link/agy.rs` | 대화 db 추정 연결 (`immutable=1`) |
-| `src/thread.rs` | 이벤트·archive·연결 결과를 시간순 스레드로 합친다 |
-| `src/link/git.rs` | 실행별 커밋·올림 여부·작업 밖 커밋 (읽기 명령만) |
+| `src/link/git.rs` | 올림 여부·작업 밖 커밋·저장소 상태 (단계 4, 읽기 명령만). 실행별 커밋은 단계 1에서 `store.rs`가 구한다 |
 | `src/text.rs` | 한글 폭 줄바꿈, Markdown 가볍게 바꾸기 |
 | `src/search.rs` | 백그라운드 검색 |
 | `src/import.rs`, `src/doctor.rs` | 하위 명령 |
@@ -438,14 +438,15 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `src/tui/scroll.rs` | 7.4 스크롤 규칙 (항목·줄 위치, 따라가기, 펼치기 고정) |
 | `.github/workflows/ci.yml` | 빌드·테스트 (14절) |
 | `scripts/shot.sh` | tokendex와 같은 증거 촬영 스크립트 |
-| `orch/synapse-hook.patch` | orch 수정 원본. 적용은 `AI_DOC` 저장소에 한다 |
+| `orch/synapse-hook.patch` | orch 수정 원본(`diff -u`). 적용은 `AI_DOC` 저장소에 한다 |
+| `orch/test-hook.sh` | 가짜 `codex`·`agy`·`osascript`·`screencapture`·`ps`로 orch 전체 흐름을 돌려 기록을 검사한다. 두 번째 인자로 원래 orch를 주면 출력이 같은지도 본다 |
 
 의존성 (그 밖은 직접 만든다):
 
 | crate | 이유 |
 |---|---|
 | `ratatui` (crossterm) | 터미널 그리기·입력. 직접 만들기에는 크다 |
-| `serde`, `serde_json` | JSONL과 rollout 파싱 |
+| `serde_json` | JSONL과 rollout 파싱 (`serde` 파생은 쓰지 않는다) |
 | `chrono` | 로컬 시간대 변환·날짜 경계 |
 | `zstd` | 압축된 codex rollout |
 | `rusqlite` (bundled) | agy 대화 db (단계 5에서 추가) |

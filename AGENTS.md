@@ -10,8 +10,9 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 | 빌드 | `cargo build --release` (경고 0개 유지) |
 | 테스트 | `cargo test --release` |
 | 화면 확인 (실제 자리 93×37) | `./target/release/synapse --demo --once --size 93x37 [--view jobs\|thread\|commits] [--job "UI 정리"]` |
-| 스레드 확인 (단계 1부터) | `./target/release/synapse show last` |
-| JSON (단계 1부터) | `./target/release/synapse --json` |
+| 스레드 확인 | `./target/release/synapse show [--demo] [last\|작업ID\|작업명]` |
+| JSON | `./target/release/synapse --json` |
+| orch 기록 시험 | `orch/test-hook.sh <고친 orch> [원래 orch]` (macOS 전용, 가짜 codex·Ghostty로 run→_exec→wait→close) |
 
 - 에이전트는 실시간 TUI를 띄우지 않는다(종료할 수 없다). 화면은 `--once`, `--screenshot`, 렌더 테스트로 확인한다.
 
@@ -20,7 +21,8 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 - **다른 도구의 폴더(`~/.claude`, `~/.codex`, `~/.gemini`)에는 아무것도 쓰지 않는다.** agy SQLite는 `immutable=1` URI로 연다.
 - 인증 파일(`oauth_creds.json`, `auth.json`, `.credentials.json` 등)은 읽지 않는다.
 - claude의 thinking 블록과 도구 입출력 본문은 화면에 보이지 않는다(명세 6.3).
-- orch 훅의 실패는 orch의 종료 코드·출력을 바꾸지 않는다. 훅 수정은 `orch/synapse-hook.patch`에 두고, 적용은 `AI_DOC` 저장소에 별도 커밋한다.
+- orch 훅의 실패는 orch의 종료 코드·출력을 바꾸지 않는다. 훅을 바꿀 때는 `orch/synapse-hook.patch`를 다시 만들고 `orch/test-hook.sh`를 통과시킨 뒤, 열린 작업 탭(`.runs/.tab`)이 하나도 없을 때 `AI_DOC/bin/orch`에 적용하고 `AI_DOC`에 별도 커밋한다.
+- 실데이터 기록은 `~/.agent-synapse/`(또는 `AGENT_SYNAPSE_HOME`)에 있다. 저장소에 넣지 않는다.
 - 색은 tokendex `src/tui/theme.rs` 팔레트를 옮겨 쓴다. 참여자 색은 마커에만, 글자는 중립색. 상태는 기호와 글자를 함께 쓴다. 이모지는 쓰지 않는다.
 - 화면의 기준 자리는 작업 탭(왼쪽 claude, 오른쪽 위 tokendex) 오른쪽 아래 **93칸 × 37줄**(위에 tokendex 93×17)이고 밝은 테마다(명세 7.1). 60~220칸 어디서도 넘치거나 패닉하지 않아야 하며 렌더 테스트가 여러 크기를 검사한다.
 - 외부 crate는 명세 9절 표에 있는 것만 쓴다. 새로 넣으려면 직접 만들기 어려운 이유를 명세에 적는다.
@@ -43,6 +45,21 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 - **작업 기록은 이 파일의 「작업 기록」에 최신순으로 남긴다.** 날짜, 한 일, 결정, 남은 문제를 적는다.
 
 ## 작업 기록
+
+### 2026-12-02 단계 1 검토 · 커밋 · push
+- d6cd820 이후 전체 변경을 검토했다. 재시도 실행의 사진 근거를 실행 구간으로 제한하고, 실행 범위가 겹칠 때 작업 커밋을 중복 집계하지 않게 했다. 파일 캐시에 나노초 수정 시각을 포함하고 겹침 경고에 결과·로그 혼합 가능성을 적었다. README에 현재 구현 범위와 데모의 예정 기능을 구분했다.
+- 검증: 경고를 오류로 처리한 release 테스트 26개, 적용된 orch의 훅 검사 16개, 패치 역적용 dry-run, diff 공백 검사를 통과했다. 이 환경은 ps 실행을 차단하므로 상태 테스트는 사라진 pid의 확인 결과를 캐시에 주입한다.
+- 실데이터 작업 2개를 화면·show last·JSON으로 읽었다. 스크린샷: `.shots/after-stage1-review-{jobs,thread,commits}-93x37.svg`, `.shots/after-stage1-review-jobs-93x37-dark.svg`, `.shots/after-stage1-review-jobs-83x55.svg`. 기본 PNG 변환 실패 뒤 글꼴을 지정해 같은 이름의 PNG 5개를 만들고 jobs 화면을 확인했다. 실데이터 이미지는 커밋하지 않는다.
+- 결정: 사용자 지정 순서로 세 커밋을 만들고 강제 옵션 없이 push한 뒤 CI를 확인한다. AI_DOC은 수정하지 않고 태그도 만들지 않는다.
+- 남은 문제: 현재 실제 작업은 close 이전이어서 실제 close 이후 보존 확인은 종료 후 필요하다. 합성 훅 시험에서는 close 이후 archive 보존을 확인했다. push·CI 결과는 최종 보고에 남긴다.
+
+### 2026-12-02 단계 1: orch 기록 훅과 실데이터 읽기
+- orch 기록 훅을 만들었다(`orch/synapse-hook.patch`, +104줄). 이벤트: quota, job_open, run_start, exec_begin, exec_end, run_fail, wait_done, job_close, shot, error. 지시·결과·로그는 archive로 복사하고 사진은 하드링크한다. 실행 ID는 창의 명령줄 인자로 넘긴다. 실행 전후 git 상태를 적는다.
+- `orch/test-hook.sh`: 가짜 codex·agy·osascript·screencapture·ps로 전체 흐름을 돌려 17개 검사 통과(이벤트 순서, 4KB 미만, 세션 ID, 종료 코드, 커밋 전후 head, close 뒤 archive 보존, 0700/0600 권한, 재시도 시도 번호, `AGENT_SYNAPSE=0`, 쓰기 불가 기록 폴더, **원래 orch와 출력 동일**).
+- 2026-12-02 19:16 열린 작업 탭이 없음을 확인하고 `AI_DOC/bin/orch`에 적용했다(같은 폴더 임시 파일 → mv). 첫 실제 기록은 `orch quota`.
+- synapse: `src/journal.rs`(증분 읽기), `src/store.rs`(상태 기계·스레드 조립·캐시), `src/show.rs`(`synapse show`, `--json`). 실데이터 화면은 1초마다 다시 읽는다. claude 세션 연결 전이라 요청·확인 칸은 `claude 세션 연결 전`으로 보인다. 명령 단계·토큰은 단계 2.
+- 검증: `RUSTFLAGS="-D warnings" cargo test --release` 25개 통과(기록 읽기·상태 표·겹침·기록 일부·show·json 포함), clippy 경고 0.
+- 남은 문제: 단계 1 완료 조건(실제 orch 작업 뒤 화면과 `synapse show last`로 읽힘)은 이번 커밋을 맡는 codex 작업 자체로 확인한다.
 
 ### 2026-12-01 CI 첫 실패 수정
 - 첫 push의 CI가 `src/tui/mod.rs`의 `unreachable call` 오류로 실패했다. CI의 최신 stable rustc가 `TestBackend`(오류 타입 `Infallible`)의 결과에 붙은 `map_err` 클로저를 도달 불가로 판정했다. 로컬 rustc 1.97.1에는 이 검사가 없어 통과했다.

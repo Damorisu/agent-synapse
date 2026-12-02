@@ -8,9 +8,11 @@ It is built to sit in a split pane under [tokendex](https://github.com/Damorisu/
 
 ## Status
 
-The screens, scrolling and themes work on synthetic data (`--demo`). Recording real hand-offs through the `orch` hook is the next stage; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
+Real hand-offs are recorded by a small hook in `orch` (the script that launches Codex and agy workers in Ghostty split panes) and shown live: instructions, results, logs, screenshots and the commits each worker made. Worker command steps, token counts and the Claude side of the conversation come next; see [`docs/SPEC.md`](docs/SPEC.md) (Korean).
 
 ## Features
+
+The demo previews the full design below. Real records currently include worker instructions, log tails, results, screenshots and commit hashes; the commits view, command steps, tokens and Claude conversation linking are planned.
 
 - **Jobs**: one line per job (state, start, project › job, workers, duration, tokens). Running jobs stay on top with each worker's latest command, updated live.
 - **Flow summary**: for the selected job, five lines show the request, the instruction, the result, the evidence (commits, commands and failures, screenshots) and whether Claude checked it. Missing records are written out, never left blank.
@@ -28,7 +30,9 @@ cargo install --git https://github.com/Damorisu/agent-synapse
 
 ## Usage
 
-Run `synapse --demo` to try it with synthetic data.
+Run `synapse` for the live view, `synapse --demo` to try it with synthetic data, or `synapse show last` to print the latest job as Markdown.
+
+Records live in `~/.agent-synapse` (`AGENT_SYNAPSE_HOME`): `journal/*.jsonl` events and `archive/` copies of each instruction, result, log and screenshot, kept after `orch close` deletes `.runs/`. synapse only reads them.
 
 | Option | Description |
 | --- | --- |
@@ -42,6 +46,8 @@ Run `synapse --demo` to try it with synthetic data.
 | `--view <jobs\|thread\|commits>` | Initial view |
 | `--job <ID\|NAME>` | Job to select or open |
 | `--theme <light\|dark>` | SVG colours for `--screenshot` (default `light`) |
+| `--json` | Print all jobs as JSON and exit |
+| `show [--demo] [JOB\|NAME\|last]` | Print one job's thread as Markdown |
 
 | Key | Action |
 | --- | --- |
