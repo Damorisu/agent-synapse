@@ -253,6 +253,15 @@ tab_gap: 8 -> 12
 ## 결과 (10줄 이내)
 커밋 해시, 바꾼 파일, 스크린샷 경로.";
 
+pub fn fixed_now() -> i64 {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(2026, 12, 1, 21, 40, 0)
+        .single()
+        .unwrap()
+        .timestamp()
+}
+
 pub fn data(now: i64) -> Data {
     let mut jobs = Vec::new();
 
@@ -403,8 +412,8 @@ pub fn data(now: i64) -> Data {
                 "ui",
                 Actor::Codex,
                 RunState::Done,
-                "하단 탭 간격을 12로 바꾸고 커밋했다.\n\n- 커밋: `a1b2c3d` feat: widen bottom tab gap, `e4f5a6b` test: cover tab gap at 80 columns\n- 바꾼 파일: `src/ui/tabs.rs`, `src/ui/theme.rs`, `src/ui/render_tests.rs`\n- 스크린샷: `.shots/after-tab-gap-80x30.png`, `.shots/after-tab-gap-140x45.png`\n- 첫 테스트는 렌더 기대값 때문에 실패했고, 기대값을 고친 뒤 통과했다.",
-                "커밋 2 (a1b2c3d e4f5a6b) · 명령 14 (실패 1) · 사진 1 · 토큰 31.5k",
+                "하단 탭 간격을 12로 바꾸고 커밋했다.\n\n- 커밋: `59d2a8f` feat: widen bottom tab gap, `ac831e6` test: cover tab gap at 80 columns\n- 바꾼 파일: `src/ui/tabs.rs`, `src/ui/theme.rs`, `src/ui/render_tests.rs`\n- 스크린샷: `.shots/after-tab-gap-80x30.png`, `.shots/after-tab-gap-140x45.png`\n- 첫 테스트는 렌더 기대값 때문에 실패했고, 기대값을 고친 뒤 통과했다.",
+                "커밋 2 (59d2a8f ac831e6) · 명령 14 (실패 1) · 사진 1 · 토큰 31.5k",
             ),
             shot(t + 263, "ui-done.png"),
             check(t + 280, "out.md 읽음 · 사진 1장 봄"),
@@ -415,7 +424,7 @@ pub fn data(now: i64) -> Data {
             ),
         ],
     );
-    ui.commits = vec!["a1b2c3d".into(), "e4f5a6b".into()];
+    ui.commits = vec!["59d2a8f".into(), "ac831e6".into()];
     jobs.push(ui);
 
     let t = now - 9_700;
@@ -665,7 +674,20 @@ pub fn data(now: i64) -> Data {
         ),
     ];
     for (i, (project, name, days, hour, state, secs, tokens)) in older.into_iter().enumerate() {
-        let t = now - days * 86_400 - (hour - 12) * 3_600 - i as i64 * 600;
+        let day = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .date_naive();
+        use chrono::TimeZone;
+        let t = chrono::Local
+            .from_local_datetime(
+                &(day - chrono::Duration::days(days))
+                    .and_hms_opt(hour as u32, 0, 0)
+                    .unwrap(),
+            )
+            .single()
+            .unwrap()
+            .timestamp();
         let role = if i % 3 == 0 { "impl" } else { "fix" };
         let summary = if state == RunState::Empty {
             String::new()
@@ -709,6 +731,30 @@ pub fn data(now: i64) -> Data {
         jobs.push(j);
     }
 
+    for job in &mut jobs {
+        if job.project == "weather-app"
+            && matches!(job.name.as_str(), "지역 검색 추가" | "의존성 정리")
+        {
+            let hashes = if job.name == "지역 검색 추가" {
+                vec!["d82f6a1", "4bc19e7", "a73d05c", "6f20b9e", "91ce4d8"]
+            } else {
+                vec!["b59e2c4", "08ad713", "e6c94b2", "3fa81d0", "c27b605"]
+            };
+            job.commits = hashes.iter().map(|h| (*h).into()).collect();
+            job.runs[0].commits = job.commits.clone();
+            for item in &mut job.thread {
+                if item.kind == ItemKind::Result {
+                    item.evidence = Some(format!(
+                        "커밋 5 ({}) · 명령 6 (실패 0) · 사진 0",
+                        hashes.join(" ")
+                    ));
+                }
+            }
+        } else if job.project == "weather-app" {
+            job.runs[0].commits = job.commits.clone();
+        }
+    }
+
     let repos = data_repos(&jobs, now);
     jobs.sort_by_key(|j| std::cmp::Reverse(j.started));
     Data { jobs, repos }
@@ -716,8 +762,18 @@ pub fn data(now: i64) -> Data {
 
 fn data_repos(jobs: &[Job], now: i64) -> Vec<Repo> {
     let subjects = [
-        ("a1b2c3d", "feat: widen bottom tab gap", 5, 1),
-        ("e4f5a6b", "test: cover tab gap at 80 columns", 12, 0),
+        ("d82f6a1", "feat: search cities by postal code", 138, 12),
+        ("4bc19e7", "fix: debounce location suggestions", 27, 9),
+        ("a73d05c", "test: cover empty city responses", 72, 2),
+        ("6f20b9e", "feat: remember recently used cities", 83, 16),
+        ("91ce4d8", "docs: explain location permissions", 31, 4),
+        ("b59e2c4", "refactor: isolate forecast client", 156, 119),
+        ("08ad713", "fix: remove unused date dependency", 8, 47),
+        ("e6c94b2", "test: cover forecast request timeout", 64, 5),
+        ("3fa81d0", "refactor: share temperature parsing", 42, 33),
+        ("c27b605", "docs: document supported API fields", 26, 7),
+        ("59d2a8f", "feat: widen bottom tab gap", 5, 1),
+        ("ac831e6", "test: cover tab gap at 80 columns", 12, 0),
         ("c3d4e5f", "feat: find duplicate photos", 184, 3),
         ("9a8b7c6", "test: cover partial hash collisions", 61, 0),
         ("5e6f7a8", "fix: skip unreadable files", 9, 2),
@@ -763,18 +819,57 @@ fn data_repos(jobs: &[Job], now: i64) -> Vec<Repo> {
         }
     }
     if let Some(weather) = repos.iter_mut().find(|r| r.project == "weather-app") {
-        weather.commits.push(Commit {
-            hash: "7a1e9f0".into(),
-            subject: "fix: typo in README".into(),
-            at: now - 3_000,
-            job: None,
-            by: None,
-            added: 1,
-            removed: 1,
-            pushed: false,
-            recorded: true,
-        });
-        weather.ahead = 1;
+        for (hash, subject, at, pushed, recorded, added, removed) in [
+            (
+                "7a1e9f0",
+                "docs: clarify forecast refresh rate",
+                now - 1800,
+                false,
+                true,
+                11,
+                3,
+            ),
+            (
+                "f04c8b6",
+                "fix: align hourly temperature units",
+                now - 2400,
+                false,
+                true,
+                19,
+                8,
+            ),
+            (
+                "2e9a7d1",
+                "feat: render daily forecast cards",
+                now - 7 * 86400,
+                true,
+                false,
+                213,
+                18,
+            ),
+            (
+                "84bf0c3",
+                "feat: add weather service adapter",
+                now - 7 * 86400 - 3600,
+                true,
+                false,
+                187,
+                6,
+            ),
+        ] {
+            weather.commits.push(Commit {
+                hash: hash.into(),
+                subject: subject.into(),
+                at,
+                job: None,
+                by: None,
+                added,
+                removed,
+                pushed,
+                recorded,
+            });
+        }
+        weather.ahead = 2;
         weather.dirty = 2;
     }
     for repo in &mut repos {
@@ -808,5 +903,75 @@ mod tests {
         );
         let ids: std::collections::HashSet<_> = d.jobs.iter().map(|j| j.id.clone()).collect();
         assert_eq!(ids.len(), d.jobs.len());
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+    use chrono::Timelike;
+
+    #[test]
+    fn demo_has_daytime_jobs_and_commit_labels() {
+        let data = data(fixed_now());
+        for job in &data.jobs {
+            let hour = chrono::DateTime::from_timestamp(job.started, 0)
+                .unwrap()
+                .with_timezone(&chrono::Local)
+                .hour();
+            assert!((9..=23).contains(&hour), "{}: {hour}", job.name);
+        }
+        let repo = data
+            .repos
+            .iter()
+            .find(|r| r.project == "weather-app")
+            .unwrap();
+        assert_eq!(repo.commits.len(), 16);
+        assert!(
+            repo.commits
+                .iter()
+                .any(|c| c.by.as_deref().is_some_and(|s| s.contains("codex·")))
+        );
+        assert!(repo.commits.iter().any(|c| c.by.is_none() && c.recorded));
+        assert!(repo.commits.iter().any(|c| !c.recorded));
+        assert!(repo.commits.iter().any(|c| !c.pushed));
+        assert_eq!(
+            repo.ahead,
+            repo.commits.iter().filter(|c| !c.pushed).count() as u32
+        );
+        assert!(repo.commits[..2].iter().all(|c| !c.pushed));
+        assert!(repo.commits[2..].iter().all(|c| c.pushed));
+        assert!(repo.commits[..14].iter().all(|c| c.recorded));
+        assert!(repo.commits[14..].iter().all(|c| !c.recorded));
+        let subjects: std::collections::HashSet<_> =
+            repo.commits.iter().map(|c| &c.subject).collect();
+        let hashes: std::collections::HashSet<_> = repo.commits.iter().map(|c| &c.hash).collect();
+        assert_eq!(subjects.len(), 16);
+        assert_eq!(hashes.len(), 16);
+        let days: std::collections::HashSet<_> = repo
+            .commits
+            .iter()
+            .map(|c| {
+                chrono::DateTime::from_timestamp(c.at, 0)
+                    .unwrap()
+                    .with_timezone(&chrono::Local)
+                    .date_naive()
+            })
+            .collect();
+        assert_eq!(days.len(), 4);
+        for commit in repo.commits.iter().filter(|c| c.job.is_some()) {
+            let job = data
+                .jobs
+                .iter()
+                .find(|j| Some(&j.id) == commit.job.as_ref())
+                .unwrap();
+            assert!(job.commits.contains(&commit.hash));
+            assert!(job.runs.iter().any(|r| r.commits.contains(&commit.hash)));
+            assert!(job.thread.iter().any(|i| {
+                i.evidence
+                    .as_ref()
+                    .is_some_and(|e| e.contains(&commit.hash))
+            }));
+        }
     }
 }

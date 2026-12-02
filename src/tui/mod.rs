@@ -802,6 +802,18 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn demo_svg_is_repeatable_in_both_themes() {
+        for view in [View::Jobs, View::Thread, View::Commits] {
+            let mut options = opts(view);
+            options.job = Some("UI 정리".into());
+            for theme in [Theme::Light, Theme::Dark] {
+                let render = || svg(&options, crate::demo::fixed_now(), 93, 37, theme).unwrap();
+                assert_eq!(render(), render());
+            }
+        }
+    }
+
     const NOW: i64 = 1_764_600_000;
 
     fn opts(view: View) -> Opts {
@@ -869,7 +881,7 @@ mod tests {
             job: Some("UI 정리".into()),
             ..opts(View::Thread)
         };
-        let text = once(&o, NOW, 93, 120).unwrap();
+        let text = once(&o, NOW, 93, 50).unwrap();
         for needle in [
             "사용자 → claude",
             "claude → codex · ui",

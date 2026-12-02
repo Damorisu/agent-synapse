@@ -188,7 +188,11 @@ fn main() {
     if size.is_some() && !once && screenshot.is_none() {
         die("--size needs --once or --screenshot");
     }
-    let now = chrono::Local::now().timestamp();
+    let now = if opts.demo && (once || screenshot.is_some()) {
+        demo::fixed_now()
+    } else {
+        chrono::Local::now().timestamp()
+    };
     if json {
         let data = store::Source::open(opts.demo).snapshot(now);
         println!(
