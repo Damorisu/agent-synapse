@@ -46,6 +46,20 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-02 단계 2 검토 · 커밋 · push · 태그 준비
+- `5780e61` 이후 전체 변경을 검토했다. commentary 외 메시지·명령이 아닌 도구 입력의 단계 노출, 긴 로그에서 세션 ID 누락, sleep 복합 명령의 실패 누락, 같은 초의 세션 캐시 갱신, diff 본문의 `+++`·`---` 집계를 고쳤다. 유니코드 조합 문자 자르기의 폭 초과도 고쳤다.
+- 검증: `RUSTFLAGS="-D warnings" cargo test --release` 33개, clippy 경고 0, `git diff --check` 통과. 실데이터 `CI 수정·태그`의 명령 11개를 해당 rollout과 원문·순서까지 대조했고 실패 0·커밋 2가 일치했다. 실데이터 작업 5개의 스레드를 60·83·93·220칸에서 렌더했다.
+- 스크린샷: `.shots/after-stage2-review-{jobs,thread,commits}-93x37.{svg,png}`, `.shots/after-stage2-review-jobs-93x37-dark.{svg,png}`, `.shots/after-stage2-review-jobs-83x55.{svg,png}`. 기본 PNG 변환 실패 뒤 글꼴을 지정해 변환하고 jobs·thread를 확인했다. 실데이터 이미지는 커밋하지 않는다. 처음 thread 촬영에서 패닉이 한 번 있었고, 수정 후 재촬영과 전체 실데이터 렌더에서 재발하지 않았다.
+- 결정: 사용자 git 설정의 작성자·커미터로 코드·문서 두 커밋을 만들고 강제 옵션 없이 push한다. CI가 통과하면 마지막 커밋에 주석 태그 `v0.2.0`을 만들어 push한다. 릴리스는 만들지 않는다.
+- 남은 문제: push·CI·태그 결과는 최종 보고에 남긴다.
+
+### 2026-12-02 단계 2: codex 세션 연결
+- `src/link/codex.rs`: rollout(`.jsonl`·`.jsonl.zst`)에서 명령(종료 코드·소요), 워커 메시지(`commentary`만), 파일 수정(`FileChange` diff 증감), 사진 열람(`ImageView`), 대기 묶음(`clock.sleep`·`sleep`), 웹 검색·MCP 도구, 모델·effort, 토큰, 실행 중인 명령을 뽑는다. 세션은 `exec_end.codex_session` 또는 실행 중 로그의 `session id:`로 찾는다.
+- 화면: 단계 종류별 기호(`$ … » ✎ ▣ ◇`), 구간별 `▸ N개 접힘`, 근거에 명령·실패 수·토큰, 목록 토큰 열. 사진·orch 항목 머리 기호 정리(`▣`, `○`). quota 기록은 같은 프로젝트의 다음 작업 하나에만 붙인다.
+- 실측: 2026-12 rollout 전체에서 item 종류 AgentMessage 315, CommandExecution 857, Extension 254(clock.sleep 244, web.search 10), FileChange 1, ImageView 16, McpToolCall 2, Reasoning 482. AgentMessage `phase`는 commentary/final_answer.
+- 검증: 테스트 30개(경고 0, clippy 0). 실데이터 스레드에서 codex가 보고한 커밋 `e120d27 5780e61`과 근거 줄이 일치했다. 스크린샷 `.shots/stage2-real-thread-93x37.png`(커밋하지 않음)를 claude가 열어 확인했다.
+- 남은 문제: agy는 실행 중 단계가 없다(단계 5에서 대화 db 추정 연결). claude 쪽(요청·판단·확인·보고)은 단계 3.
+
 ### 2026-12-02 CI 수정 검토 및 단계 1 태그 준비
 - 파일 앞 최대 64바이트를 비교하는 교체 감지와 같은 inode 덮어쓰기 테스트를 검토했다. 명백한 오류는 없었다.
 - 검증: `RUSTFLAGS="-D warnings" cargo test --release` 26개와 `git diff --check` 통과. 화면 변경이 없어 스크린샷은 해당 없음.

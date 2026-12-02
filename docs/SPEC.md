@@ -180,20 +180,26 @@ synapse는 이 조각들을 **작업 하나의 대화 스레드**(사용자 요�
 | agy 워커 대화 | agy `conversation_summaries.db`의 `workspace_uris`가 프로젝트와 같고, 대화 시각이 실행 구간과 겹침 | 추정 (화면에 `≈`) |
 | 사진 | `exec_end.shot`, 같은 작업의 `shot` 이벤트 (같은 경로는 한 번만 보인다) | 정확 |
 
-**codex 세션에서 뽑는 것** (`event_msg` 중 `payload.type == "item_completed"`의 `item`. 2026-12 codex 0.160.1 실데이터로 확인):
+**codex 세션에서 뽑는 것** (`event_msg` 중 `payload.type == "item_completed"`의 `item`. 2026-12 codex 0.160.1 실데이터 rollout 전체로 확인):
 
-| item.type | 스레드 항목 |
+| item.type | 스레드 단계 (기호) |
 |---|---|
 | `UserMessage` | 생략 (지시는 archive의 `in.md`를 쓴다) |
-| `AgentMessage` | 워커 메시지 (`content[].text`) |
-| `CommandExecution` | `$ 명령` + 종료 코드 + 소요 (`exit_code`, `duration`은 `{secs, nanos}` 객체). `command` 배열에서 `-lc` 또는 `-c` 다음 인자를 읽고, 없으면 전체 명령을 표시한다. 출력은 펼칠 때만 `aggregated_output` |
-| `Reasoning` | `summary_text`가 있을 때만, 기본 접힘 |
-| 파일 수정 전용 item (타입 미확인) | 2026-12 rollout 40개에서 관측되지 않음. `apply_patch` 호출도 없음. 셸을 통한 수정은 `CommandExecution`으로 기록되며 여기서 파일별 증감을 확정할 수 없다. 전용 item 실측 전에는 `✎ 파일 (+추가 −삭제)` 추출을 구현하지 않는다 |
-| 그 밖 (`Extension` 등) | 개수만 센다 |
+| `AgentMessage`, `phase == "commentary"` | 워커 메시지 첫 줄 (`»`) |
+| `AgentMessage`, `phase == "final_answer"` | 생략 (`out.md`와 같은 결과라 결과 항목으로 보인다) |
+| `CommandExecution` | `$ 명령` + 종료 코드 + 소요 (`exit_code`, `duration`은 `{secs, nanos}` 객체). `command` 배열에서 `-lc` 또는 `-c` 다음 인자를 읽고, 없으면 전체 명령을 표시한다. 성공한 단일 `sleep 숫자` 명령은 대기로 묶는다 |
+| `FileChange` | 파일마다 `✎ 경로 (+추가 −삭제)`. `changes`는 `{경로: {type: add\|update\|delete, unified_diff}}`이고 증감은 diff의 `+`/`-` 줄 수다 |
+| `ImageView` | `▣ 경로 봄` (워커가 사진을 직접 열어 봤다는 근거) |
+| `Extension`, `kind == "clock.sleep"` | 이어진 대기를 `… 대기 N회` 한 줄로 묶는다 (`durationMs` 합) |
+| `Extension`, `kind == "web.search"` | `◇ 웹 검색: 질의` |
+| `McpToolCall` | `◇ 서버.도구` + 소요 |
+| `Reasoning` | 보이지 않는다 |
 
-- `turn_context`에서 모델·effort, `token_count`의 `total_token_usage` 마지막 값에서 실행 토큰(입력·캐시·출력)을 얻는다.
-- 현행 rollout에도 `response_item`이 함께 있다. `item_completed`와 중복 표시하지 않는다. 형식이 다른 세션은 `response_item`(`function_call`, `custom_tool_call`, `message`)로 대신 읽는다. 둘 다 없으면 "세션 형식을 읽지 못함"을 표시하고 나머지 화면은 그대로 보인다.
-- 실행 중에는 rollout 파일을 증분으로 따라 읽어 마지막 단계를 실시간 표시한다.
+- `turn_context`에서 모델·effort, `token_count`의 `total_token_usage.total_tokens` 마지막 값에서 실행 토큰을 얻는다(캐시 포함, tokendex와 같은 기준).
+- 실행 중인 명령: `response_item`의 `custom_tool_call`·`function_call` 중 `*_output`이 아직 없는 마지막 호출의 `cmd`를 `⠋ 실행 중`으로 보인다. `task_complete`가 오면 지운다.
+- 세션 찾기: 끝난 실행은 `exec_end.codex_session`, 실행 중에는 `.runs/<역할>.log` 앞부분의 `session id:` 줄. 파일은 실행 시작일 ±1일의 `sessions/YYYY/MM/DD`에서 먼저 찾고, 없으면 `sessions`·`archived_sessions` 전체 목록을 한 번 만들어 찾는다. `.jsonl.zst`는 풀어서 읽는다. 크기·수정 시각이 같으면 다시 읽지 않는다.
+- 단계가 많으면 마지막 5개와 실패한 명령만 보이고 나머지는 구간마다 `▸ N개 접힘`으로 접는다. 세션을 찾으면 로그 꼬리 대신 단계를 보이고, 실패했는데 실패한 명령이 없으면 로그 꼬리도 함께 보인다.
+- 결과 항목의 `근거`: `커밋 N (해시) · 명령 N (실패 M) · 사진 N · 토큰 N`.
 
 **지휘 claude 세션에서 뽑는 것** (thinking 블록과 도구 입출력 본문은 쓰지 않는다):
 
@@ -425,7 +431,7 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `src/store.rs` | 이벤트 → 작업·실행 상태 기계, 실행 중 판정, 스레드 조립. archive·실행 중 로그 읽기(크기·수정 시각 캐시, 256KB 꼬리), 실행 전후 `head` 사이 커밋(`git log`, 캐시), pid 확인(10초 캐시). `Source`(데모/실데이터) |
 | `src/show.rs` | `synapse show`의 Markdown, `--json` 스냅샷 |
 | `src/archive.rs` | prune (단계 5) |
-| `src/link/codex.rs` | rollout(`.zst` 포함) → 항목·토큰, 실시간 따라 읽기 |
+| `src/link/codex.rs` | rollout(`.zst` 포함) → 단계·토큰·모델, 세션 파일 찾기(날짜 폴더 → 전체 목록), 크기·수정 시각 캐시 |
 | `src/link/claude.rs` | 지휘 세션 → 사용자 요청·claude 판단·보고 |
 | `src/link/agy.rs` | 대화 db 추정 연결 (`immutable=1`) |
 | `src/link/git.rs` | 올림 여부·작업 밖 커밋·저장소 상태 (단계 4, 읽기 명령만). 실행별 커밋은 단계 1에서 `store.rs`가 구한다 |
@@ -448,7 +454,7 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `ratatui` (crossterm) | 터미널 그리기·입력. 직접 만들기에는 크다 |
 | `serde_json` | JSONL과 rollout 파싱 (`serde` 파생은 쓰지 않는다) |
 | `chrono` | 로컬 시간대 변환·날짜 경계 |
-| `zstd` | 압축된 codex rollout |
+| `zstd` | 압축된 codex rollout. 압축 형식과 스트리밍 해제를 직접 구현하기에는 크다 |
 | `rusqlite` (bundled) | agy 대화 db (단계 5에서 추가) |
 | `unicode-width` | 한글 폭 계산 |
 
