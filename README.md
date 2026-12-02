@@ -4,7 +4,10 @@ A terminal view of how coding agents hand work to each other: what Claude Code a
 
 It is built to sit in a split pane under [tokendex](https://github.com/Damorisu/tokendex) (93 × 37 cells, light theme) and to stay readable while a long instruction or log scrolls past.
 
-![Jobs view](docs/images/jobs-93x37.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/jobs-dark.png">
+  <img src="docs/images/jobs-light.png" alt="Jobs view">
+</picture>
 
 ## Status
 
@@ -75,12 +78,14 @@ All screenshots use synthetic `--demo` data.
 
 ### Thread
 
-![Thread view](docs/images/thread-93x37.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/thread-dark.png">
+  <img src="docs/images/thread-light.png" alt="Thread view">
+</picture>
 
 ### Commits
 
-![Commits view](docs/images/commits-93x37.png)
-
-### Dark theme
-
-![Jobs view, dark theme](docs/images/jobs-93x37-dark.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/commits-dark.png">
+  <img src="docs/images/commits-light.png" alt="Commits view">
+</picture>

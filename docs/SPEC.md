@@ -229,6 +229,9 @@ synapse는 이 조각들을 **작업 하나의 대화 스레드**(사용자 요�
 
 ### 7.1 실제 사용 환경 (2026-12-01 실측)
 
+SVG는 칸 9.6×22, 글꼴 16(2칸 글자 18), 둘레 여백 20으로 저장한다. 둥근 배경 밖은 투명하며 선·블록은 벡터로 그린다. 글자는 늘리지 않고 칸에 배치하며 표식·선 외 글자 대비는 두 테마에서 4.5:1 이상이다. 실행 칸은 실행 단위로 표시하고 나머지는 `+N`으로 요약하며 `겹침`을 남긴다.
+
+
 사용자가 실제로 쓰는 작업 탭의 배치가 기준이다 (Ghostty AppleScript로 창과 tty를 찾고 `stty size`로 크기를 잼):
 
 ```
@@ -411,7 +414,7 @@ j/k 항목 · Space 쪽 · n 주요 · Enter 펼침 · v 원문 · Esc 목록 ·
 | `synapse --once [--view jobs\|thread\|commits] [--job <ID>] [--size WxH]` | 한 화면을 텍스트로 출력하고 종료 |
 | `synapse --screenshot <F.svg> [--theme light\|dark]` | 한 화면을 SVG로 저장. 기본 크기 93×37, 기본 테마는 실측 밝은 테마(배경 `#e8e2d2`, 글자 `#121212`) |
 | `synapse --json` | 작업·실행 스냅샷 JSON |
-| `synapse --demo` | 합성 데이터만 사용 |
+| `synapse --demo` | 합성 데이터만 사용. `--once`·`--screenshot`과 함께 쓰면 현지 2026-12-01 21:40 고정 시각 |
 | `synapse show [--demo] [<작업ID>\|<실행ID>\|<작업명>\|last]` | 스레드를 Markdown으로 출력 (`less`, 에이전트 확인용). 기본 `last` |
 | `synapse import [--dry-run]` | 과거 codex exec 세션을 가져온 작업으로 더한다 (`journal/import.jsonl`, `archive/imported/<세션>/`, 다시 실행하면 새로 만든다) |
 | `synapse prune --older-than <N>d [--shots-only] [--dry-run]` | 오래된 archive 정리 |
@@ -481,9 +484,11 @@ Rust 2024, 바이너리 이름 `synapse`. 인자 처리는 직접 만든다.
 | `link/claude.rs` | 합성 세션 fixture: 사용자 요청·판단·보고 구간 경계 |
 | 화면 | 모든 뷰 × 93x37(실측), 83x55, 60x20, 80x30, 120x40, 220x60 렌더 테스트 (넘침·패닉 없음, 한글 폭) |
 | 스크롤 | 7.4 규칙: 3줄 여유, 긴 항목 안 이동, 펼치기 고정, 따라가기·`↓ 새 항목`, 주요 항목 이동 |
-| 테마 | `scripts/shot.sh`가 밝은(실측)·어두운 SVG를 모두 만든다 |
+| 테마 | `scripts/shot.sh`는 SVG를 Chrome headless의 임시 프로필로 40초 이내 PNG 변환하고 정확한 2배 픽셀 크기를 검사한다. 실패 시 SVG를 보존한다. `--demo`는 `docs/images/{jobs,thread,commits}-{light,dark}.png` 6장(jobs 93×37, thread 93×50, commits 93×24, 모두 UI 정리)을 만든다 |
 | orch 훅 | 임시 `AGENT_SYNAPSE_HOME`과 `PATH`의 가짜 `codex`·`agy` 스텁으로 `orch _exec`·`fail`·`shot`을 직접 불러 이벤트 순서와 archive 파일을 확인. `jq` 없음·쓰기 실패에서도 orch 종료 코드가 같은지 확인 |
 | 실데이터 | 실제 작업 1회 후 `synapse show last`와 `scripts/shot.sh`로 확인 |
+
+README 데모 SVG는 둥근 모서리를 반지름 4.8의 사분원으로 잇고 각진 모서리는 유지한다. 점자 점 반지름은 1.7이며 22 높이 칸 중앙 16 높이에 4행을 균등 배치한다. 두 칸 글자의 기준선은 한 칸 글자보다 1 낮춘다. weather-app 커밋은 16개·4개 날짜로 구성하며 최신 로컬 2개, 작업 연결 12개, 가장 오래된 기록 전 2개로 작업 해시·근거와 일치시킨다.
 
 ## 12. 개발 단계
 

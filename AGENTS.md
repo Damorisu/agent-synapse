@@ -31,7 +31,7 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 ## 스크린샷 증거 (필수)
 
 - 화면에 영향을 주는 변경은 스크린샷으로 증거를 남긴다: `scripts/shot.sh <label>` → `.shots/<label>-<화면>-<크기>[-dark].{svg,png}` (93x37 밝음·어두움, 83x55). `.shots/`는 커밋하지 않는다.
-- README용 이미지는 `scripts/shot.sh --demo <label>`로 만든 `--demo` 화면만 `docs/images/`에 커밋한다(`jobs`·`thread`·`commits`-93x37, `jobs-93x37-dark`). 실데이터(프로젝트 이름, 지시 본문, 세션 ID)가 보이는 화면은 공개하지 않는다.
+- README용 이미지는 `scripts/shot.sh --demo <label>`로 만든 `--demo` 화면만 `docs/images/`에 커밋한다(`{jobs,thread,commits}-{light,dark}.png` 6장, jobs 93x37, thread 93x50, commits 93x24, 모두 `UI 정리`). Chrome headless의 임시 프로필로 40초 이내 변환하며 PNG 크기는 SVG의 2배여야 한다. 실패하면 SVG를 보존한다. 실데이터(프로젝트 이름, 지시 본문, 세션 ID)가 보이는 화면은 공개하지 않는다.
 - 워커의 `.runs/<역할>.out.md`, claude의 보고, 작업 기록에 스크린샷 경로를 적는다. 비교할 때는 label에 `before-`/`after-`를 붙인다.
 
 ## 작업 방식
@@ -45,6 +45,27 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 - **작업 기록은 이 파일의 「작업 기록」에 최신순으로 남긴다.** 날짜, 한 일, 결정, 남은 문제를 적는다.
 
 ## 작업 기록
+
+### 2026-12-02 README 이미지 검토 · 커밋 · push
+- claude가 Chrome으로 만든 `docs/images/{jobs,thread,commits}-{light,dark}.png` 6장을 직접 열어 모서리·한글·제목 색·커밋 예시·스레드 전체 표시를 확인했다.
+- README의 picture 경로 6개가 실제 파일과 일치하며 옛 크기 포함 이미지 참조는 없다. PNG 6장을 합성 데모와 대조했고 실제 프로젝트·세션 정보는 없다. 이미지는 다시 만들지 않았다.
+- 검증: 첫 커밋 단독 release 테스트 45개와 전체 변경의 `RUSTFLAGS="-D warnings" cargo test --release` 50개, `bash -n scripts/shot.sh`, diff 공백 검사를 통과했다.
+- 결정: 제목·실행명 수정, 재현 가능한 스크린샷, README 이미지·문서 순서로 사용자 git 설정의 작성자·커미터로 세 커밋을 만들고 일반 push한다. 태그는 만들지 않는다.
+- 남은 문제: push·CI·이미지 URL 확인 결과는 최종 보고에 남긴다.
+
+### 2026-12-02 README 이미지 2차 손질 구현
+- SVG 둥근 모서리를 반지름 4.8 사분원으로 연결하고 점자 반지름 1.7·중앙 16 높이 배치, 두 칸 글자 기준선 +1을 적용했다. 각진 모서리는 유지한다.
+- weather-app 합성 커밋 16개를 4개 날짜로 구성했다. 최신 로컬 2개·작업 연결 12개·가장 오래된 기록 전 2개이며 작업·실행 해시와 결과 근거를 맞췄다. README demo thread 촬영은 93×50으로 바꿨다.
+- 검증: 경고를 오류로 처리한 release 테스트 50개, clippy 전체 대상 경고 0, release 빌드·셸 문법·diff 공백 검사 통과. commits 93×24는 4개 날짜·16개 커밋이 한 화면에 보이며 thread 93×50은 근거·사진·확인·보고까지 보인다.
+- 결정: 사용자 지시로 PNG 생성·Chrome 실행·커밋은 하지 않았다. 스크린샷 증거 경로는 없으며 기존 이미지 변경분은 그대로 유지했다.
+- 남은 문제: PNG에서 모서리·점자·한글 정렬의 시각 확인은 수행하지 않았다.
+
+### 2026-12-02 README 이미지 품질 개선 구현
+- SVG 여백·둥근 배경·칸별 글자 배치·벡터 선·대비 보정, 제목 Reset 색과 실행 단위 요약을 구현했다. 데모 촬영 시각을 고정하고 weather-app 커밋 표본을 늘렸다.
+- Chrome headless 임시 프로필 변환·40초 제한·2배 크기 검사와 테마별 README picture 및 문서를 맞췄다.
+- 결정: 사용자 지시로 Chrome 실행·PNG 생성·기존 PNG 삭제·커밋은 하지 않는다. 구형 PNG는 데모 촬영 성공 후 스크립트가 삭제한다.
+- 검증: 경고를 오류로 처리한 release 테스트 49개, clippy 전체 대상 경고 0, 셸 문법·diff 공백 검사 통과.
+- 남은 문제: 실제 Chrome 변환과 밝음·어두움 PNG 시각 확인은 claude·git 역할이 수행한다. 스크린샷 증거는 이번 구현에서 생성하지 않았다.
 
 ### 2026-12-02 단계 5 검토 · 커밋 · push · 태그 준비
 - add398a 이후를 검토했다. import 세션 ID의 경로 이탈을 막고 기록 하위 폴더의 심볼릭 링크를 거부하며 본문을 0600 임시 파일로 교체한다. 본문 쓰기 실패는 오류로 끝낸다. prune은 심볼릭 링크인 archive·프로젝트·작업·사진 폴더를 건너뛰고 날짜 계산 오버플로를 막았다.
