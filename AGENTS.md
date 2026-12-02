@@ -46,6 +46,12 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-02 CI 수정 검토 및 단계 1 태그 준비
+- 파일 앞 최대 64바이트를 비교하는 교체 감지와 같은 inode 덮어쓰기 테스트를 검토했다. 명백한 오류는 없었다.
+- 검증: `RUSTFLAGS="-D warnings" cargo test --release` 26개와 `git diff --check` 통과. 화면 변경이 없어 스크린샷은 해당 없음.
+- 결정: 코드와 작업 기록을 지정한 두 커밋으로 나누고 강제 옵션 없이 push한다. CI 통과 시 해당 커밋에 주석 태그 `v0.1.0`을 만들어 push한다. GitHub 릴리스는 만들지 않는다.
+- 남은 문제: push·CI·태그 결과는 최종 보고에 남긴다.
+
 ### 2026-12-02 단계 1 검토 · 커밋 · push
 - d6cd820 이후 전체 변경을 검토했다. 재시도 실행의 사진 근거를 실행 구간으로 제한하고, 실행 범위가 겹칠 때 작업 커밋을 중복 집계하지 않게 했다. 파일 캐시에 나노초 수정 시각을 포함하고 겹침 경고에 결과·로그 혼합 가능성을 적었다. README에 현재 구현 범위와 데모의 예정 기능을 구분했다.
 - 검증: 경고를 오류로 처리한 release 테스트 26개, 적용된 orch의 훅 검사 16개, 패치 역적용 dry-run, diff 공백 검사를 통과했다. 이 환경은 ps 실행을 차단하므로 상태 테스트는 사라진 pid의 확인 결과를 캐시에 주입한다.
@@ -59,7 +65,9 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 - 2026-12-02 19:16 열린 작업 탭이 없음을 확인하고 `AI_DOC/bin/orch`에 적용했다(같은 폴더 임시 파일 → mv). 첫 실제 기록은 `orch quota`.
 - synapse: `src/journal.rs`(증분 읽기), `src/store.rs`(상태 기계·스레드 조립·캐시), `src/show.rs`(`synapse show`, `--json`). 실데이터 화면은 1초마다 다시 읽는다. claude 세션 연결 전이라 요청·확인 칸은 `claude 세션 연결 전`으로 보인다. 명령 단계·토큰은 단계 2.
 - 검증: `RUSTFLAGS="-D warnings" cargo test --release` 25개 통과(기록 읽기·상태 표·겹침·기록 일부·show·json 포함), clippy 경고 0.
-- 남은 문제: 단계 1 완료 조건(실제 orch 작업 뒤 화면과 `synapse show last`로 읽힘)은 이번 커밋을 맡는 codex 작업 자체로 확인한다.
+- 완료 확인(claude, 실데이터): 이번 커밋을 맡은 codex 작업 두 개(agent-synapse·AI_DOC)가 그대로 기록됐다. `orch close`로 `.runs/`가 지워진 뒤에도 archive에 지시·결과·로그·사진이 남고 `synapse show`와 화면으로 읽혔다. 실행 전후 head로 커밋 3개가 근거에 잡혔고, AI_DOC 작업은 rc 0이지만 `커밋 0`으로 보여 실제로 커밋하지 않았음이 드러났다. 실행 중 화면에서 워커 로그 마지막 줄이 실시간으로 바뀌는 것도 확인했다.
+- CI 실패 수정: Linux가 지운 파일의 inode 번호를 새 파일에 다시 써서 기록 파일 교체를 놓쳤다. 파일 앞 64바이트를 기억해 바뀌면 처음부터 다시 읽는다. 테스트는 같은 inode에 덮어쓰는 방식으로 바꿔 macOS에서도 재현한다.
+- 남은 문제: 실행 중 로그 꼬리는 codex 출력(파일 내용 포함)을 그대로 보여 어수선하다. 단계 2에서 codex rollout의 명령 단위 항목으로 바꾼다.
 
 ### 2026-12-01 CI 첫 실패 수정
 - 첫 push의 CI가 `src/tui/mod.rs`의 `unreachable call` 오류로 실패했다. CI의 최신 stable rustc가 `TestBackend`(오류 타입 `Infallible`)의 결과에 붙은 `map_err` 클로저를 도달 불가로 판정했다. 로컬 rustc 1.97.1에는 이 검사가 없어 통과했다.
