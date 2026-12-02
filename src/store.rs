@@ -1,5 +1,6 @@
 use crate::fmt;
 use crate::journal::Journal;
+use crate::link::claude::{self, Claude};
 use crate::link::codex::{Codex, Session};
 use crate::model::{Actor, Data, Flow, Item, ItemKind, Job, Run, RunState};
 use crate::text;
@@ -143,6 +144,20 @@ pub struct Store {
     git: Git,
     pids: Pids,
     codex: Codex,
+    claude: Claude,
+}
+
+struct Bounds {
+    since: f64,
+    until: f64,
+}
+
+fn job_end(j: &JobB) -> f64 {
+    j.runs
+        .iter()
+        .filter_map(|r| r.ended)
+        .chain(j.closed.map(|c| c.0))
+        .fold(j.started, f64::max)
 }
 
 fn log_session(path: &Path) -> Option<String> {
@@ -391,16 +406,17 @@ fn stage_of(text: &str) -> Option<u8> {
 
 impl Store {
     pub fn open(home: &Path) -> Self {
-        Store::with(home, Codex::new())
+        Store::with(home, Codex::new(), Claude::new())
     }
 
-    pub fn with(home: &Path, codex: Codex) -> Self {
+    pub fn with(home: &Path, codex: Codex, claude: Claude) -> Self {
         Store {
             journal: Journal::new(&home.join("journal")),
             files: Files::default(),
             git: Git::default(),
             pids: Pids::default(),
             codex,
+            claude,
         }
     }
 
@@ -415,7 +431,17 @@ impl Store {
                 .filter(|o| o.project == j.project && o.started < j.started)
                 .map(|o| o.started)
                 .fold(f64::MIN, f64::max);
-            out.push(self.job(j, &quotas, since, now));
+            let end = job_end(j);
+            let until = jobs
+                .iter()
+                .filter(|o| {
+                    o.claude_session.is_some()
+                        && o.claude_session == j.claude_session
+                        && o.started > end
+                })
+                .map(|o| o.started)
+                .fold(f64::MAX, f64::min);
+            out.push(self.job(j, &quotas, Bounds { since, until }, now));
         }
         out.sort_by_key(|j| std::cmp::Reverse(j.started));
         Data {
@@ -468,7 +494,8 @@ impl Store {
             .read(&Path::new(dir).join(format!("{}.{suffix}", r.key())))
     }
 
-    fn job(&mut self, j: &JobB, quotas: &[Quota], since: f64, now: i64) -> Job {
+    fn job(&mut self, j: &JobB, quotas: &[Quota], bounds: Bounds, now: i64) -> Job {
+        let since = bounds.since;
         let mut runs = Vec::new();
         let mut thread = Vec::new();
         let mut commits = Vec::new();
@@ -479,22 +506,20 @@ impl Store {
                 && j.started - q.ts < QUOTA_WINDOW
                 && (q.session.is_none() || q.session == j.claude_session)
         });
-        if let Some(q) = quota {
-            thread.push(Item {
-                kind: ItemKind::Note,
-                from: Actor::Claude,
-                to: None,
-                role: None,
-                at: q.ts as i64,
-                until: None,
-                tag: "판단".into(),
-                meta: Some(format!("quota {}", q.text)),
-                body: String::new(),
-                steps: Vec::new(),
-                evidence: None,
-                failed: false,
-            });
-        }
+        let mut note = quota.map(|q| Item {
+            kind: ItemKind::Note,
+            from: Actor::Claude,
+            to: None,
+            role: None,
+            at: q.ts as i64,
+            until: None,
+            tag: "판단".into(),
+            meta: Some(format!("quota {}", q.text)),
+            body: String::new(),
+            steps: Vec::new(),
+            evidence: None,
+            failed: false,
+        });
         let mut last_result = None;
         let mut commands: Option<usize> = None;
         let mut failed_commands = 0;
@@ -731,8 +756,121 @@ impl Store {
                 body,
             ));
         }
-        thread.sort_by_key(|i| i.at);
         let active = runs.iter().any(|r| r.state.active());
+        let mut flow_linked = false;
+        let mut flow_request = None;
+        let mut flow_check = None;
+        if let Some(sid) = j.claude_session.clone()
+            && let Some(home) = self.claude.home_slug(&sid)
+        {
+            let mut outs: Vec<String> = Vec::new();
+            for r in &j.runs {
+                outs.push(format!("{}/.runs/{}.out.md", j.project, r.role));
+                outs.push(format!(".runs/{}.out.md", r.role));
+                if let Some(a) = &r.archive {
+                    outs.push(format!("{a}/{}.out.md", r.key()));
+                }
+            }
+            let shots: Vec<String> = j
+                .shots
+                .iter()
+                .filter_map(|(_, _, p)| {
+                    Path::new(p)
+                        .file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                })
+                .collect();
+            let first_run = j
+                .runs
+                .iter()
+                .map(|r| r.started)
+                .reduce(f64::min)
+                .unwrap_or(j.started);
+            let first_end = j
+                .runs
+                .iter()
+                .filter_map(|r| r.ended)
+                .fold(f64::MAX, f64::min);
+            let span = claude::Span {
+                project: &j.project,
+                home: home == claude::slug(&j.project),
+                since,
+                first_run,
+                ended: if active {
+                    f64::MAX
+                } else {
+                    first_end.min(job_end(j))
+                },
+                until: bounds.until,
+                outs: &outs,
+                shots: &shots,
+            };
+            if let Some(c) = self.claude.entries(&sid).map(|e| claude::chain(e, &span)) {
+                flow_linked = true;
+                if let Some(r) = &c.request {
+                    flow_request = Some(text::one_line(&r.text));
+                    let mut it =
+                        item_simple(ItemKind::Request, Actor::User, r.ts as i64, "요청", &r.text);
+                    it.to = Some(Actor::Claude);
+                    thread.push(it);
+                }
+                if !c.notes.is_empty() {
+                    let body = c
+                        .notes
+                        .iter()
+                        .map(|e| e.text.trim())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    let at = c.notes[0].ts as i64;
+                    match &mut note {
+                        Some(n) => {
+                            n.body = body;
+                            n.at = n.at.min(at);
+                        }
+                        None => {
+                            note = Some(item_simple(
+                                ItemKind::Note,
+                                Actor::Claude,
+                                at,
+                                "판단",
+                                &body,
+                            ))
+                        }
+                    }
+                }
+                if !active {
+                    let body = if c.checks.is_empty() {
+                        "확인 기록 없음".to_string()
+                    } else {
+                        c.checks.join(" · ")
+                    };
+                    let at = c.check_at.unwrap_or_else(|| job_end(j)) as i64;
+                    let mut it = item_simple(ItemKind::Check, Actor::Claude, at, "확인", &body);
+                    it.failed = c.checks.is_empty();
+                    thread.push(it);
+                    flow_check = Some(body);
+                    if !c.report.is_empty() {
+                        let body = c
+                            .report
+                            .iter()
+                            .map(|e| e.text.trim())
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        let mut it = item_simple(
+                            ItemKind::Report,
+                            Actor::Claude,
+                            c.report[0].ts as i64,
+                            "보고",
+                            &body,
+                        );
+                        it.to = Some(Actor::User);
+                        thread.push(it);
+                    }
+                }
+            }
+        }
+        thread.extend(note);
+        thread.sort_by_key(|i| i.at);
         let ended = if active {
             None
         } else {
@@ -764,12 +902,12 @@ impl Store {
             closed: j.closed.map(|c| c.0 as i64),
             claude_session: j.claude_session.clone(),
             flow: Flow {
-                linked: false,
-                request: None,
+                linked: flow_linked,
+                request: flow_request,
                 instruction: first_instruction.map(|t| text::one_line(&t)),
                 result: last_result.map(|(r, _)| r),
                 evidence,
-                check: None,
+                check: flow_check,
             },
             thread,
         }
@@ -841,7 +979,7 @@ mod tests {
             ev(160.0, "wait_done", ",\"rc\":0"),
             ev(170.0, "job_close", ",\"kept\":false"),
         ]);
-        let mut store = Store::with(&h, Codex::at(h.join("codex")));
+        let mut store = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")));
         let data = store.refresh(200);
         let job = &data.jobs[0];
         assert_eq!(job.name, "시험");
@@ -908,7 +1046,7 @@ mod tests {
                 ),
             ],
         );
-        let job = Store::with(&h, Codex::at(h.join("codex")))
+        let job = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")))
             .refresh(130)
             .jobs
             .remove(0);
@@ -976,7 +1114,7 @@ mod tests {
                 ev(111.0, "run_fail", ",\"run\":\"J1.c.1\",\"role\":\"c\""),
             ],
         );
-        let mut store = Store::with(&h, Codex::at(h.join("codex")));
+        let mut store = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")));
         store.pids.seen.insert(999999999, (Instant::now(), false));
         let job = store.refresh(200).jobs.remove(0);
         let states: Vec<RunState> = job.runs.iter().map(|r| r.state).collect();
@@ -1017,7 +1155,7 @@ mod tests {
                 ev(111.0, "job_close", ",\"kept\":false"),
             ],
         );
-        let mut store = Store::with(&h, Codex::at(h.join("codex")));
+        let mut store = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")));
         let job = store.refresh(200).jobs.remove(0);
         assert!(job.partial);
         assert_eq!(job.name, "번역");
@@ -1090,7 +1228,7 @@ mod tests {
                 ),
             ],
         );
-        let job = Store::with(&h, Codex::at(h.join("codex")))
+        let job = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")))
             .refresh(200)
             .jobs
             .remove(0);
@@ -1128,11 +1266,87 @@ mod tests {
             ev(100.0, "job_open", ",\"job_name\":\"첫째\""),
             "{\"v\":1,\"ts\":200,\"kind\":\"job_open\",\"project\":\"/tmp/demo-proj\",\"job\":\"J2\",\"claude_session\":null,\"job_name\":\"둘째\"}".into(),
         ]);
-        let data = Store::with(&h, Codex::at(h.join("codex"))).refresh(300);
+        let data =
+            Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude"))).refresh(300);
         let first = data.jobs.iter().find(|j| j.name == "첫째").unwrap();
         let second = data.jobs.iter().find(|j| j.name == "둘째").unwrap();
         assert_eq!(first.stage, Some(1));
         assert_eq!(second.stage, None);
         assert!(second.thread.iter().all(|i| i.kind != ItemKind::Note));
+    }
+
+    #[test]
+    fn claude_session_adds_request_decision_check_and_report() {
+        let h = home("claude");
+        let dir = h.join("claude/-tmp-demo-proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |secs: i64| {
+            chrono::DateTime::from_timestamp(secs, 0)
+                .unwrap()
+                .to_rfc3339()
+        };
+        let lines = [
+            format!(
+                "{{\"timestamp\":\"{}\",\"type\":\"user\",\"origin\":{{\"kind\":\"human\"}},\"message\":{{\"content\":\"커밋해 줘\"}}}}",
+                at(100)
+            ),
+            format!(
+                "{{\"timestamp\":\"{}\",\"type\":\"assistant\",\"message\":{{\"id\":\"a\",\"content\":[{{\"type\":\"text\",\"text\":\"codex에게 맡긴다.\"}}]}}}}",
+                at(101)
+            ),
+            format!(
+                "{{\"timestamp\":\"{}\",\"type\":\"assistant\",\"message\":{{\"id\":\"b\",\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"cat .runs/git.out.md\"}}}}]}}}}",
+                at(160)
+            ),
+            format!(
+                "{{\"timestamp\":\"{}\",\"type\":\"assistant\",\"message\":{{\"id\":\"c\",\"content\":[{{\"type\":\"text\",\"text\":\"커밋했습니다.\"}}]}}}}",
+                at(180)
+            ),
+        ];
+        std::fs::write(dir.join("S1.jsonl"), lines.join("\n") + "\n").unwrap();
+        let ev2 = |ts: f64, kind: &str, extra: &str| {
+            format!(
+                "{{\"v\":1,\"ts\":{ts},\"kind\":\"{kind}\",\"project\":\"/tmp/demo-proj\",\"job\":\"J1\",\"claude_session\":\"S1\"{extra}}}"
+            )
+        };
+        write(
+            &h,
+            &[
+                ev2(99.0, "job_open", ",\"job_name\":\"커밋\""),
+                ev2(
+                    102.0,
+                    "run_start",
+                    ",\"run\":\"J1.git.1\",\"role\":\"git\",\"agent\":\"codex\"",
+                ),
+                ev2(
+                    150.0,
+                    "exec_end",
+                    ",\"run\":\"J1.git.1\",\"role\":\"git\",\"rc\":0,\"out_bytes\":4",
+                ),
+                ev2(170.0, "job_close", ",\"kept\":false"),
+            ],
+        );
+        let job = Store::with(&h, Codex::at(h.join("codex")), Claude::at(h.join("claude")))
+            .refresh(300)
+            .jobs
+            .remove(0);
+        assert!(job.flow.linked);
+        assert_eq!(job.flow.request.as_deref(), Some("커밋해 줘"));
+        assert_eq!(job.flow.check.as_deref(), Some("out.md 읽음"));
+        let kinds: Vec<ItemKind> = job.thread.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ItemKind::Request,
+                ItemKind::Note,
+                ItemKind::Instruction,
+                ItemKind::Work,
+                ItemKind::Result,
+                ItemKind::Check,
+                ItemKind::Orch,
+                ItemKind::Report
+            ]
+        );
+        assert_eq!(job.thread.last().unwrap().body, "커밋했습니다.");
     }
 }

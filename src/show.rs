@@ -54,7 +54,19 @@ pub fn markdown(job: &Job, now: i64) -> String {
             let _ = writeln!(s, "\n_{meta}_");
         }
         if item.kind != ItemKind::Shot && !item.body.trim().is_empty() {
-            let _ = writeln!(s, "\n{}", item.body.trim_end());
+            let body: Vec<String> = item
+                .body
+                .trim_end()
+                .lines()
+                .map(|l| {
+                    if l.starts_with('#') {
+                        format!("##{l}")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
+            let _ = writeln!(s, "\n{}", body.join("\n"));
         }
         if !item.steps.is_empty() {
             s.push('\n');
