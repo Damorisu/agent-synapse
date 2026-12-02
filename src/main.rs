@@ -1,8 +1,11 @@
 mod demo;
+mod doctor;
 mod fmt;
+mod import;
 mod journal;
 mod link;
 mod model;
+mod prune;
 mod show;
 mod store;
 mod text;
@@ -16,6 +19,9 @@ synapse — see how coding agents hand work to each other
 USAGE
   synapse [options]
   synapse show [--demo] [JOB|RUN|NAME|last]   print a job's thread as Markdown (default last)
+  synapse doctor                             check the orch hook, record folder and linked logs
+  synapse import [--dry-run]                 add past codex exec sessions as imported jobs
+  synapse prune --older-than <N>d [--shots-only] [--dry-run]   delete old archive copies
 
 OPTIONS
       --demo             use synthetic data only
@@ -86,6 +92,34 @@ fn main() {
     let mut size = None;
     let mut theme = tui::Theme::Light;
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "doctor") {
+        std::process::exit(doctor::run());
+    }
+    if args.peek().is_some_and(|a| a == "import") {
+        args.next();
+        let mut dry = false;
+        for a in args {
+            match a.as_str() {
+                "--dry-run" => dry = true,
+                _ => die(&format!("unexpected argument '{a}'")),
+            }
+        }
+        std::process::exit(import::run(dry));
+    }
+    if args.peek().is_some_and(|a| a == "prune") {
+        args.next();
+        let (mut days, mut shots, mut dry) = (None, false, false);
+        while let Some(a) = args.next() {
+            match a.as_str() {
+                "--older-than" => days = args.next().and_then(|v| prune::parse_days(&v)),
+                "--shots-only" => shots = true,
+                "--dry-run" => dry = true,
+                _ => die(&format!("unexpected argument '{a}'")),
+            }
+        }
+        let days = days.unwrap_or_else(|| die("prune needs --older-than <N>d"));
+        std::process::exit(prune::run(days, shots, dry));
+    }
     if args.peek().is_some_and(|a| a == "show") {
         args.next();
         let mut demo = false;
