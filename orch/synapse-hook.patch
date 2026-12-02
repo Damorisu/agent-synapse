@@ -1,0 +1,250 @@
+--- a/bin/orch
++++ b/bin/orch
+@@ -6,13 +6,100 @@
+ RUNS=.runs
+ MAX=3
+ USAGE="$HOME/.claude/usage.json"
++SYN=${AGENT_SYNAPSE_HOME:-$HOME/.agent-synapse}
++ORCH_CMD=
+ 
+-die() { echo "orch: $*" >&2; exit 1; }
++die() { syn error --arg command "${ORCH_CMD:-}" --arg message "$*"; echo "orch: $*" >&2; exit 1; }
+ as() { osascript - "$@"; }   # 표준입력의 AppleScript를 실행하고, 인자는 argv로 넘긴다
+ quote() { printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "'"; }
+ check_role() {   # 역할명은 파일명과 .roles에 쓰이므로 영문·숫자·_·- 한 단어만 허용한다
+   case $1 in ''|*[!A-Za-z0-9_-]*) die "역할명은 영문·숫자·_·- 한 단어만 쓸 수 있다: $1" ;; esac
+ }
++# agent-synapse 기록 (https://github.com/Damorisu/agent-synapse 명세 5절).
++# 모든 기록은 서브셸에서 하고 실패를 삼킨다: orch의 출력·종료 코드·동작을 바꾸지 않는다. AGENT_SYNAPSE=0이면 끈다.
++syn() { syn_event "$@" >/dev/null 2>&1 || true; }
++syn_event() (
++  [ "${AGENT_SYNAPSE:-1}" != 0 ] || exit 0
++  command -v jq >/dev/null 2>&1 || exit 0
++  umask 077
++  kind=$1; shift
++  dir="$SYN/journal"
++  mkdir -p "$dir" || exit 0
++  jid=$(cat "$RUNS/.job" 2>/dev/null) || jid=
++  line=$(jq -nc --arg kind "$kind" --arg project "$PWD" --arg job "$jid" --arg claude_session "${CLAUDE_CODE_SESSION_ID:-}" "$@" \
++    '{v: 1, ts: now} + ($ARGS.named | with_entries(.value |= (if . == "" then null elif type == "string" then .[0:400] else . end)))') || exit 0
++  n=0
++  until mkdir "$dir/.lock" 2>/dev/null; do
++    n=$((n + 1))
++    [ "$n" -lt 30 ] || { rmdir "$dir/.lock" 2>/dev/null; mkdir "$dir/.lock" 2>/dev/null; break; }
++    sleep 0.1
++  done
++  printf '%s\n' "$line" >> "$dir/$(date +%Y-%m).jsonl"
++  rmdir "$dir/.lock" 2>/dev/null
++)
++syn_archive() (
++  jid=$(cat "$RUNS/.job" 2>/dev/null) && [ -n "$jid" ] || exit 1
++  name=$(basename "$PWD" | tr -c 'A-Za-z0-9._\n-' '_')
++  hash=$(printf '%s' "$PWD" | shasum | cut -c1-6)
++  printf '%s/archive/%s~%s/%s\n' "$SYN" "$name" "$hash" "$jid"
++)
++syn_keep() (
++  [ "${AGENT_SYNAPSE:-1}" != 0 ] && [ -f "$1" ] || exit 0
++  umask 077
++  dir=$(syn_archive) || exit 0
++  mkdir -p "$dir" && cp "$1" "$dir/$2"
++)
++syn_git() (
++  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo null; exit 0; }
++  GIT_OPTIONAL_LOCKS=0; export GIT_OPTIONAL_LOCKS
++  jq -nc --arg head "$(git rev-parse --verify -q HEAD)" --arg branch "$(git branch --show-current)" \
++    --arg upstream "$(git rev-parse --verify -q '@{u}')" --argjson dirty "$(git status --porcelain | wc -l | tr -d ' ')" \
++    '$ARGS.named | with_entries(.value |= (if . == "" then null else . end))' || echo null
++)
++syn_prepare() (   # 작업·실행 ID를 정하고 시작을 기록한다. 실행 ID를 출력한다
++  [ "${AGENT_SYNAPSE:-1}" != 0 ] || exit 0
++  if [ ! -f "$RUNS/.tab" ] || [ ! -s "$RUNS/.job" ]; then
++    printf '%s-%s\n' "$(date +%Y%m%d-%H%M%S)" "$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')" > "$RUNS/.job"
++    : > "$RUNS/.attempts"
++    syn job_open --arg job_name "$1"
++  fi
++  n=$(grep -cx -- "$2" "$RUNS/.attempts" 2>/dev/null) || n=0
++  attempt=$((n + 1))
++  printf '%s\n' "$2" >> "$RUNS/.attempts"
++  rid="$(cat "$RUNS/.job").$2.$attempt"
++  syn_keep "$RUNS/$2.in.md" "$2.$attempt.in.md" >/dev/null 2>&1 || true
++  syn_keep "$RUNS/$2.img" "$2.$attempt.img" >/dev/null 2>&1 || true
++  g=$(syn_git 2>/dev/null) && [ -n "$g" ] || g=null
++  images=$(grep -c . "$RUNS/$2.img" 2>/dev/null) || images=0
++  bytes=$(wc -c < "$RUNS/$2.in.md" | tr -d ' ') || bytes=0
++  syn run_start --arg run "$rid" --arg role "$2" --arg agent "$3" --arg job_name "$1" --argjson attempt "$attempt" \
++    --arg archive "$(syn_archive)" --argjson in_bytes "${bytes:-0}" --argjson images "${images:-0}" --argjson git "$g"
++  printf '%s\n' "$rid"
++)
++syn_finish() (   # syn_finish <실행ID> <역할> <에이전트> <종료코드> <시작 시각> <사진>
++  [ "${AGENT_SYNAPSE:-1}" != 0 ] || exit 0
++  key=${1#*.}
++  [ -n "$1" ] || key="$2.0"
++  syn_keep "$RUNS/$2.out.md" "$key.out.md" >/dev/null 2>&1 || true
++  syn_keep "$RUNS/$2.log" "$key.log" >/dev/null 2>&1 || true
++  sid=$(sed -n 's/^session id: //p' "$RUNS/$2.log" 2>/dev/null | head -n 1) || sid=
++  out=$(wc -c < "$RUNS/$2.out.md" | tr -d ' ') || out=0
++  log=$(wc -c < "$RUNS/$2.log" | tr -d ' ') || log=0
++  g=$(syn_git 2>/dev/null) && [ -n "$g" ] || g=null
++  syn exec_end --arg run "$1" --arg role "$2" --arg agent "$3" --argjson rc "$4" --argjson secs "$(( $(date +%s) - $5 ))" \
++    --argjson out_bytes "${out:-0}" --argjson log_bytes "${log:-0}" --arg codex_session "$sid" --arg shot "$6" \
++    --arg archive "$(syn_archive)" --argjson git "$g"
++)
++syn_shot() (   # 사진을 archive에 하드링크(안 되면 복사)하고 기록한다
++  [ "${AGENT_SYNAPSE:-1}" != 0 ] || exit 0
++  umask 077
++  kept=
++  if dir=$(syn_archive); then
++    mkdir -p "$dir/shots" && { ln "$2" "$dir/shots/" 2>/dev/null || cp "$2" "$dir/shots/"; } && kept="$dir/shots/${2##*/}"
++  fi
++  syn shot --arg name "$1" --arg path "$2" --arg archived "$kept"
++)
++
+ orch_path() (   # ~/.local/bin/orch 같은 심볼릭 링크를 따라 실제 스크립트 경로를 찾는다
+   path=$(command -v "$0") || die "orch 실행 경로를 찾지 못함"
+   case $path in /*) ;; *) path="$PWD/$path" ;; esac
+@@ -65,8 +152,8 @@
+ }
+ 
+ cmd_quota() {   # 5시간·7일 사용률과 위임 단계를 출력한다
+-  [ -s "$USAGE" ] || { echo "사용률 정보 없음 → 단계 1로 간주"; return 0; }
+-  jq -r '
++  [ -s "$USAGE" ] || { echo "사용률 정보 없음 → 단계 1로 간주"; syn quota --arg text "사용률 정보 없음 → 단계 1로 간주"; return 0; }
++  text=$(jq -r '
+     def pct(x): (x.used_percentage // 0 | floor);
+     def at(x): (x.resets_at // null | if type == "number" then (localtime | strftime("%H:%M")) elif . == null then "?" else tostring end);
+     (pct(.five_hour)) as $h | (pct(.seven_day)) as $w |
+@@ -74,7 +161,9 @@
+     (if $w >= 80 and $s < 4 then $s + 1 else $s end) as $lv |
+     (now - (.at // 0)) as $age |
+     "5h \($h)% (리셋 \(at(.five_hour))) · 7d \($w)% → 단계 \($lv)"
+-    + (if $age > 600 then " (값이 \($age / 60 | floor)분 전 것)" else "" end)' "$USAGE"
++    + (if $age > 600 then " (값이 \($age / 60 | floor)분 전 것)" else "" end)' "$USAGE")
++  printf '%s\n' "$text"
++  syn quota --arg text "$text"
+ }
+ 
+ cmd_shot() {   # orch shot <이름> [앱]: 첫 창을 촬영하고 긴 변을 1280px로 줄인다
+@@ -99,6 +188,7 @@
+   file="$project_dir/$stamp-$1.png"
+   screencapture -x -o -l "$window_id" "$file" || die "스크린샷 촬영 실패"
+   sips -Z 1280 "$file" >/dev/null || die "스크린샷 축소 실패"
++  syn_shot "$1" "$file" >/dev/null 2>&1 || true
+   printf '%s\n' "$file"
+ }
+ 
+@@ -121,7 +211,6 @@
+   [ -f "$RUNS/.gitignore" ] || echo '*' > "$RUNS/.gitignore"
+   self=$(orch_path)
+   quoted_self=$(quote "$self") quoted_role=$(quote "$role")
+-  line="$quoted_self _exec $quoted_role $agent && exit || $quoted_self fail $quoted_role"
+   if [ -f "$RUNS/.tab" ]; then
+     read_tab
+     n=$(tab_terms "$win" "$tab") || die "작업 탭 조회 실패"
+@@ -129,6 +218,9 @@
+     else [ "$n" -lt "$MAX" ] || die "분할 실패 (창 최대 ${MAX}개)"; fi
+   fi
+   rm -f "$RUNS/$role.fail" "$RUNS/$role.out.md"   # 이전 실행의 흔적을 지운다
++  rid=$(syn_prepare "$job" "$role" "$agent" 2>/dev/null) || rid=
++  quoted_rid=$(quote "$rid")
++  line="$quoted_self _exec $quoted_role $agent $quoted_rid && exit || $quoted_self fail $quoted_role $quoted_rid"
+   if [ -f "$RUNS/.tab" ]; then   # 작업 탭이 있으면 분할: 1개면 오른쪽, 2개면 오른쪽 창을 아래로
+     as "$win" "$tab" "$PWD" "$line" "$role · $agent" "$MAX" <<'EOF' || die "분할 실패 (창 최대 ${MAX}개)"
+ on run argv
+@@ -179,15 +271,17 @@
+ }
+ 
+ cmd_exec() {   # 작업 창 안에서 실행하고, 성공·실패 모두 촬영한 뒤 워커 종료 코드를 돌려준다
+-  [ $# -eq 2 ] || die "사용법: orch _exec <역할> <codex|agy>"
++  [ $# -eq 2 ] || [ $# -eq 3 ] || die "사용법: orch _exec <역할> <codex|agy> [실행ID]"
+   check_role "$1"
+-  role=$1 agent=$2 in="$RUNS/$1.in.md" out="$RUNS/$1.out.md"
++  role=$1 agent=$2 rid=${3:-} in="$RUNS/$1.in.md" out="$RUNS/$1.out.md"
+   case $agent in codex|agy) ;; *) die "에이전트는 codex 또는 agy만 쓴다" ;; esac
+   prompt=$(cat "$in") || die "$in 읽기 실패"
+   log="$RUNS/$role.log"   # 창이 닫혀도 실패 원인을 읽을 수 있게 출력을 남긴다
+   set -o pipefail
+   printf '▶ %s · %s · %s\n' "$role" "$agent" "$(date +%H:%M:%S)"
+   worker_rc=0
++  syn exec_begin --arg run "$rid" --arg role "$role" --arg agent "$agent" --argjson pid "$$"
++  started=$(date +%s)
+   case $agent in
+     codex)
+       set --
+@@ -209,14 +303,17 @@
+     agy) agy --print-timeout 30m -p "$prompt" < /dev/null 2> "$log" > "$out" || worker_rc=$? ;;   # -p는 바로 뒤 값을 지시로 받는다
+   esac
+   # 촬영이나 실행 경로 조회가 실패해도 워커 결과에는 영향을 주지 않는다.
+-  self=$(orch_path) && "$self" shot "$role-done" || true
++  shot_path=
++  self=$(orch_path) && shot_path=$("$self" shot "$role-done") && printf '%s\n' "$shot_path" || true
++  syn_finish "$rid" "$role" "$agent" "$worker_rc" "$started" "$shot_path" >/dev/null 2>&1 || true
+   return "$worker_rc"
+ }
+ 
+ cmd_fail() {   # 실패한 작업 창 제목 앞에 ✗를 붙이고 표시 파일을 남긴다
+-  [ $# -eq 1 ] || die "사용법: orch fail <역할>"
++  [ $# -eq 1 ] || [ $# -eq 2 ] || die "사용법: orch fail <역할> [실행ID]"
+   check_role "$1"
+   touch "$RUNS/$1.fail"
++  syn run_fail --arg run "${2:-}" --arg role "$1"
+   tty=$(my_tty) && as "$tty" "✗ " <<'EOF' >/dev/null 2>&1 || true
+ on run argv
+   tell application "Ghostty"
+@@ -229,7 +326,7 @@
+ }
+ 
+ cmd_wait() {   # 모든 워커가 끝나거나 실패할 때까지 기다린 뒤 결과를 출력한다 (최대 30분)
+-  rc=0
++  rc=0 timed_out=false
+   if [ -f "$RUNS/.tab" ]; then
+     read_tab
+     end=$(( $(date +%s) + 1800 ))
+@@ -243,11 +340,11 @@
+         done < "$RUNS/.roles"
+       fi
+       [ "$n" -le "$f" ] && break
+-      [ "$(date +%s)" -ge "$end" ] && { echo "orch: 30분 초과 (orch close로 정리)"; rc=1; break; }
++      [ "$(date +%s)" -ge "$end" ] && { echo "orch: 30분 초과 (orch close로 정리)"; rc=1; timed_out=true; break; }
+       sleep 5
+     done
+   fi
+-  [ -f "$RUNS/.roles" ] || { echo "orch: 실행한 워커 없음"; return "$rc"; }
++  [ -f "$RUNS/.roles" ] || { echo "orch: 실행한 워커 없음"; syn wait_done --argjson rc "$rc" --argjson timeout "$timed_out"; return "$rc"; }
+   while IFS= read -r entry || [ -n "$entry" ]; do
+     role=${entry% *} agent=${entry##* }
+     if [ -f "$RUNS/$role.fail" ]; then s="✗ 실패"; rc=1
+@@ -255,6 +352,7 @@
+     else s="… 결과 없음 (실행 중일 수 있음)"; rc=1; fi
+     printf '%s · %s: %s\n' "$role" "$agent" "$s"
+   done < "$RUNS/.roles"
++  syn wait_done --argjson rc "$rc" --argjson timeout "$timed_out"
+   return "$rc"
+ }
+ 
+@@ -295,6 +393,11 @@
+ end run
+ EOF
+   fi
++  if [ -f "$RUNS/.job" ]; then
++    kept=false
++    [ -z "$(find "$RUNS" -name '*.fail' 2>/dev/null)" ] || kept=true
++    syn job_close --argjson kept "$kept"
++  fi
+   [ -d "$RUNS" ] || return 0
+   if [ -z "$(find "$RUNS" -name '*.fail' 2>/dev/null)" ]; then rm -rf "$RUNS"; echo "orch: 정리 완료"; return 0; fi
+   for p in "$RUNS"/* "$RUNS"/.[!.]* "$RUNS"/..?*; do
+@@ -310,12 +413,13 @@
+     esac
+     [ -f "$r.fail" ] || rm -f "$p"
+   done
+-  rm -f "$RUNS/.tab" "$RUNS/.roles"
++  rm -f "$RUNS/.tab" "$RUNS/.roles" "$RUNS/.job" "$RUNS/.attempts"
+   echo "orch: 정리 완료 (실패 파일 보존: $RUNS/)"
+ }
+ 
+ main() {
+   cmd=${1:-}; [ $# -gt 0 ] && shift
++  ORCH_CMD=$cmd
+   case $cmd in
+     quota) cmd_quota ;;
+     run) cmd_run "$@" ;;
