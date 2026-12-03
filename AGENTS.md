@@ -12,6 +12,7 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 | 화면 확인 (실제 자리 93×37) | `./target/release/synapse --demo --once --size 93x37 [--view jobs\|thread\|commits] [--job "UI 정리"]` |
 | 스레드 확인 | `./target/release/synapse show [--demo] [last\|작업ID\|작업명]` |
 | JSON | `./target/release/synapse --json` |
+| 작업 배치 열기 | 새 Ghostty 탭에서 `work` (`scripts/work`, 사람이 입력하는 명령) |
 | orch 기록 시험 | `orch/test-hook.sh <고친 orch> [원래 orch]` (macOS 전용, 가짜 codex·Ghostty로 run→_exec→wait→close) |
 
 - 에이전트는 실시간 TUI를 띄우지 않는다(종료할 수 없다). 화면은 `--once`, `--screenshot`, 렌더 테스트로 확인한다.
@@ -45,6 +46,20 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 - **작업 기록은 이 파일의 「작업 기록」에 최신순으로 남긴다.** 날짜, 한 일, 결정, 남은 문제를 적는다.
 
 ## 작업 기록
+
+### 2026-12-03 `work` 명령 검토 · 커밋 · push
+- 작업 트리의 `scripts/work`, 명세 7.1, 명령 표·작업 기록을 검토했다. 명백한 오류는 발견하지 못했다.
+- 검증: `sh -n scripts/work`, `git diff --check` 통과. 사용자 지시로 `scripts/work`는 실행하지 않았다. Rust 코드는 바뀌지 않았다.
+- 결정: 세 파일을 지정한 feat 커밋에 넣고 `scripts/work`는 100755로 보존한다. 사용자 git 설정의 작성자·커미터와 빈 트레일러를 확인한 뒤 main을 일반 push한다. 태그·릴리스는 만들지 않는다.
+- 스크린샷: 앞선 작업 기록의 실데이터 사진을 유지하며 커밋하지 않는다.
+- 남은 문제: push·CI 결과는 최종 보고에 남긴다.
+
+### 2026-12-03 `work` 명령: 작업 배치 열기
+- `scripts/work`를 만들고 `~/.local/bin/work`로 링크했다. 새 탭에서 입력하면 왼쪽 셸, 오른쪽 위 tokendex, 오른쪽 아래 synapse로 나뉜다(명세 7.1).
+- 결정: 사용자 지시("입력하면")로 자동 실행은 넣지 않았다. `~/.zshrc`, Ghostty 설정, orch는 바꾸지 않았다. 이미 나뉜 탭에서는 거부한다.
+- 검증: 시험 탭에서 실행해 왼쪽 121×55, tokendex 93×17, synapse 93×38, 초점 왼쪽을 쟀다. 시험 탭을 닫은 뒤 남은 프로세스는 없다. 거부 5가지(터미널 아님, Ghostty 아님, 인자 있음, 이미 나뉜 탭, 작은 탭)를 확인했다. 나뉜 탭과 작은 탭은 `tty`·`stty`를 가짜로 바꿔 확인했다.
+- 스크린샷: `~/Pictures/agent-shots/agent-synapse/20261203/163618-work-layout.png`(실데이터, 커밋하지 않음).
+- 남은 문제: 없음.
 
 ### 2026-12-02 README 이미지 검토 · 커밋 · push
 - claude가 Chrome으로 만든 `docs/images/{jobs,thread,commits}-{light,dark}.png` 6장을 직접 열어 모서리·한글·제목 색·커밋 예시·스레드 전체 표시를 확인했다.

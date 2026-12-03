@@ -1,0 +1,104 @@
+#!/bin/sh
+set -u
+
+die() { printf 'work: %s\n' "$1" >&2; exit 1; }
+
+[ $# -eq 0 ] || die '사용법: 새 Ghostty 탭에서 work'
+[ "${TERM_PROGRAM:-}" = ghostty ] || die 'Ghostty 안에서만 쓸 수 있다'
+my_tty=$(tty) || die '터미널에서 직접 입력해야 한다'
+for tool in tokendex synapse; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool 명령이 없다"
+done
+
+right_cols=93
+top_rows=17
+read -r rows cols <<EOF
+$(stty size)
+EOF
+[ "$cols" -ge 160 ] && [ "$rows" -ge 40 ] || die "탭이 작다 (${cols}x${rows}, 160x40 이상 필요)"
+
+tokendex_line=tokendex
+if pgrep -x tokendex >/dev/null 2>&1; then
+  tokendex_line='tokendex --no-agy-quota'
+fi
+
+panes=$(osascript - "$my_tty" "$PWD" "$tokendex_line" 'synapse' <<'EOF'
+on run argv
+  set {tt, d, topLine, bottomLine} to argv
+  tell application "Ghostty"
+    repeat with w in windows
+      repeat with tb in tabs of w
+        if (count of (terminals of tb whose tty is tt)) > 0 then
+          if (count of terminals of tb) > 1 then return "split"
+          set mine to first terminal of tb whose tty is tt
+          set topCfg to new surface configuration
+          set initial working directory of topCfg to d
+          set initial input of topCfg to topLine & return
+          set topPane to split mine direction right with configuration topCfg
+          set bottomCfg to new surface configuration
+          set initial working directory of bottomCfg to d
+          set initial input of bottomCfg to bottomLine & return
+          set bottomPane to split topPane direction down with configuration bottomCfg
+          focus mine
+          return (id of mine as text) & " " & (id of topPane as text)
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run
+EOF
+) || die '화면 분할 실패 (시스템 설정 > 개인정보 보호 및 보안 > 자동화에서 Ghostty 허용 확인)'
+case $panes in
+  split) die '이미 나뉜 탭이다. 새 탭(Cmd+T)에서 입력한다' ;;
+  missing|'') die '이 탭을 Ghostty에서 찾지 못했다' ;;
+esac
+mine=${panes%% *}
+top=${panes##* }
+
+pane_tty() {
+  osascript -e 'on run argv' \
+    -e 'tell application "Ghostty" to return tty of (first terminal whose id is (item 1 of argv))' \
+    -e 'end run' "$1" 2>/dev/null
+}
+
+resize() {
+  osascript -e 'on run argv' \
+    -e 'tell application "Ghostty" to perform action (item 2 of argv) on (first terminal whose id is (item 1 of argv))' \
+    -e 'end run' "$1" "resize_split:$2,$3" >/dev/null 2>&1
+}
+
+fit() {
+  axis=$1 want=$2 pane=$3 grow=$4 shrink=$5 step=$6 size_tty=$7
+  tries=0
+  while [ "$tries" -lt 6 ]; do
+    size=$(stty -f "$size_tty" size 2>/dev/null) || return 0
+    if [ "$axis" = cols ]; then now=${size##* }; else now=${size%% *}; fi
+    gap=$((want - now))
+    [ "$gap" -ne 0 ] || return 0
+    if [ "$gap" -gt 0 ]; then resize "$pane" "$grow" $((gap * step))
+    else resize "$pane" "$shrink" $((-gap * step)); fi
+    sleep 0.15
+    size=$(stty -f "$size_tty" size 2>/dev/null) || return 0
+    if [ "$axis" = cols ]; then after=${size##* }; else after=${size%% *}; fi
+    moved=$((after - now))
+    [ "$moved" -ge 0 ] || moved=$((-moved))
+    [ "$gap" -ge 0 ] || gap=$((-gap))
+    [ "$moved" -gt 0 ] && step=$(((gap * step + moved / 2) / moved))
+    [ "$step" -gt 0 ] || step=1
+    tries=$((tries + 1))
+  done
+}
+
+top_tty=
+tries=0
+while [ -z "$top_tty" ] && [ "$tries" -lt 20 ]; do
+  top_tty=$(pane_tty "$top")
+  [ -n "$top_tty" ] || sleep 0.1
+  tries=$((tries + 1))
+done
+[ -n "$top_tty" ] || exit 0
+sleep 0.2
+fit cols "$right_cols" "$mine" left right 8 "$top_tty"
+fit rows "$top_rows" "$top" down up 16 "$top_tty"
+exit 0
