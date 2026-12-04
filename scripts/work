@@ -17,12 +17,7 @@ $(stty size)
 EOF
 [ "$cols" -ge 160 ] && [ "$rows" -ge 40 ] || die "탭이 작다 (${cols}x${rows}, 160x40 이상 필요)"
 
-tokendex_line=tokendex
-if pgrep -x tokendex >/dev/null 2>&1; then
-  tokendex_line='tokendex --no-agy-quota'
-fi
-
-panes=$(osascript - "$my_tty" "$PWD" "$tokendex_line" 'synapse' <<'EOF'
+panes=$(osascript - "$my_tty" "$PWD" 'tokendex' 'synapse' <<'EOF'
 on run argv
   set {tt, d, topLine, bottomLine} to argv
   tell application "Ghostty"

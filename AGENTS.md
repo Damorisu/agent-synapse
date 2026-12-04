@@ -47,6 +47,13 @@ claude가 `orch`로 codex·agy에게 일을 맡기고 결과를 받는 과정을
 
 ## 작업 기록
 
+### 2026-12-04 `work`가 tokendex를 항상 옵션 없이 켬
+- 사용자 보고: `work`로 연 탭의 tokendex가 `--no-agy-quota`로 켜져 agy 남은 양이 보이지 않았다. 원인은 이미 켜진 tokendex가 있으면 중복 `agy /usage` 조회를 피하려고 이 옵션을 붙이던 분기였다.
+- 결정: tokendex가 조회 결과를 사용자 캐시 폴더에 공유하고 잠금으로 한 번만 조회하게 바뀌었으므로(tokendex 같은 날 작업 기록) `scripts/work`의 `pgrep` 분기를 지우고 항상 `tokendex`로 켠다. 명세 7.1도 맞췄다.
+- 검증: `sh -n scripts/work`. 사용자 지시로 `work`는 실행하지 않았다.
+- 검토(codex): 남은 변수·인자 불일치나 명세와의 차이는 없으며 osascript 인자 4개와 AppleScript 수신 4개가 일치한다. `sh -n scripts/work`·`git diff --check` 통과, 슬롭 미검증(agy 두 번 실패).
+- 남은 문제: 없음.
+
 ### 2026-12-03 `work` 명령 검토 · 커밋 · push
 - 작업 트리의 `scripts/work`, 명세 7.1, 명령 표·작업 기록을 검토했다. 명백한 오류는 발견하지 못했다.
 - 검증: `sh -n scripts/work`, `git diff --check` 통과. 사용자 지시로 `scripts/work`는 실행하지 않았다. Rust 코드는 바뀌지 않았다.
